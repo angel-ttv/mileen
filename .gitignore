@@ -1,0 +1,6 @@
+__pycache__/
+
+# Lo de Jarvis es privado (nivel 1): nunca a GitHub.
+mis_textos/
+jarvis/
+*.npz

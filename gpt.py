@@ -1,0 +1,236 @@
+"""Mileen 1.0: un GPT completo, hecho desde cero.
+
+Junta todo:
+  embeddings (0.7) + posición
+  -> varios bloques Transformer, cada uno con:
+       atención de varias cabezas (0.9)  +  MLP (red de la 0.5)
+       con LayerNorm y "atajos" (residuales) para que aprenda estable
+  -> calificación para cada token (softmax, 0.4)
+Las derivadas las calcula tensor.py solo (autograd).
+"""
+import json
+import math
+
+import numpy as np
+
+from tensor import (EN_GPU, TIPO, Tensor, a_cpu, capa_norma, embedding,
+                    entropia_cruzada, parametro, xp)
+
+
+def _normal(azar, *forma, escala=0.02):
+    return xp.asarray(azar.normal(0, escala, forma), dtype=TIPO)
+
+
+class Lineal:
+    def __init__(self, entrada, salida, azar, escala=0.02):
+        self.w = parametro(_normal(azar, entrada, salida, escala=escala))
+        self.b = parametro(xp.zeros(salida, dtype=TIPO))
+
+    def __call__(self, x):
+        return x @ self.w + self.b
+
+    def parametros(self):
+        return [self.w, self.b]
+
+
+class Norma:
+    def __init__(self, d):
+        self.gamma = parametro(xp.ones(d, dtype=TIPO))
+        self.beta = parametro(xp.zeros(d, dtype=TIPO))
+
+    def __call__(self, x):
+        return capa_norma(x, self.gamma, self.beta)
+
+    def parametros(self):
+        return [self.gamma, self.beta]
+
+
+class Atencion:
+    """Varias cabezas de atención: cada una puede fijarse en algo distinto
+    (una en quién habla, otra en la pregunta, otra en la palabra anterior)."""
+
+    def __init__(self, d, cabezas, contexto, azar, escala_salida):
+        assert d % cabezas == 0, "d debe dividirse entre las cabezas"
+        self.d, self.h = d, cabezas
+        self.q = Lineal(d, d, azar)
+        self.k = Lineal(d, d, azar)
+        self.v = Lineal(d, d, azar)
+        self.salida = Lineal(d, d, azar, escala=escala_salida)
+        # No se vale ver el futuro: -infinito arriba de la diagonal.
+        mascara = np.triu(np.full((contexto, contexto), -1e9), k=1)
+        self.mascara = xp.asarray(mascara, dtype=TIPO)
+        self.ultima = None  # para ver a qué le puso atención
+
+    def __call__(self, x):
+        b, t, d = x.forma
+        hd = d // self.h
+
+        def cabezas(z):
+            return z.reformar(b, t, self.h, hd).trasponer(0, 2, 1, 3)
+
+        q, k, v = cabezas(self.q(x)), cabezas(self.k(x)), cabezas(self.v(x))
+        puntajes = (q @ k.trasponer(0, 1, 3, 2)) * (1.0 / math.sqrt(hd))
+        pesos = (puntajes + Tensor(self.mascara[:t, :t])).softmax()
+        self.ultima = pesos.datos
+        mezcla = (pesos @ v).trasponer(0, 2, 1, 3).reformar(b, t, d)
+        return self.salida(mezcla)
+
+    def parametros(self):
+        return (self.q.parametros() + self.k.parametros()
+                + self.v.parametros() + self.salida.parametros())
+
+
+class Bloque:
+    def __init__(self, d, cabezas, contexto, azar, escala_salida):
+        self.n1, self.n2 = Norma(d), Norma(d)
+        self.atencion = Atencion(d, cabezas, contexto, azar, escala_salida)
+        self.mlp1 = Lineal(d, 4 * d, azar)
+        self.mlp2 = Lineal(4 * d, d, azar, escala=escala_salida)
+
+    def __call__(self, x):
+        x = x + self.atencion(self.n1(x))                  # mirar el contexto
+        return x + self.mlp2(self.mlp1(self.n2(x)).gelu())  # pensar
+
+    def parametros(self):
+        return (self.n1.parametros() + self.n2.parametros()
+                + self.atencion.parametros() + self.mlp1.parametros()
+                + self.mlp2.parametros())
+
+
+class GPT:
+    def __init__(self, vocabulario, contexto=128, d=256, capas=4, cabezas=4,
+                 semilla=0):
+        self.config = dict(vocabulario=vocabulario, contexto=contexto, d=d,
+                           capas=capas, cabezas=cabezas, semilla=semilla)
+        azar = np.random.default_rng(semilla)
+        escala_salida = 0.02 / math.sqrt(2 * capas)
+        self.tokens = parametro(_normal(azar, vocabulario, d))
+        self.posiciones = parametro(_normal(azar, contexto, d))
+        self.bloques = [Bloque(d, cabezas, contexto, azar, escala_salida)
+                        for _ in range(capas)]
+        self.norma = Norma(d)
+        self.cabeza = Lineal(d, vocabulario, azar)
+
+    def parametros(self):
+        p = [self.tokens, self.posiciones]
+        for b in self.bloques:
+            p += b.parametros()
+        return p + self.norma.parametros() + self.cabeza.parametros()
+
+    def cuantos_parametros(self):
+        return sum(int(p.datos.size) for p in self.parametros())
+
+    def __call__(self, ids):
+        """ids: arreglo (lote, largo) de tokens -> calificaciones."""
+        ids = xp.asarray(ids)
+        _, t = ids.shape
+        x = embedding(self.tokens, ids) + embedding(self.posiciones,
+                                                    xp.arange(t))
+        for bloque in self.bloques:
+            x = bloque(x)
+        return self.cabeza(self.norma(x))
+
+    def perdida(self, ids, objetivos):
+        calif = self(ids)
+        b, t, v = calif.forma
+        return entropia_cruzada(calif.reformar(b * t, v), objetivos)
+
+    # ------------------------------------------------------- escribir
+    def generar(self, inicio, cuantos=100, temperatura=0.8, top_k=40,
+                parar_en=None, azar=None):
+        azar = azar or np.random.default_rng()
+        tokens = list(inicio)
+        contexto = self.config["contexto"]
+        for _ in range(cuantos):
+            ventana = np.array([tokens[-contexto:]])
+            calif = a_cpu(self(ventana).datos)[0, -1] / temperatura
+            if top_k:
+                corte = np.sort(calif)[-min(top_k, len(calif))]
+                calif = np.where(calif < corte, -np.inf, calif)
+            p = np.exp(calif - calif.max())
+            p /= p.sum()
+            siguiente = int(azar.choice(len(p), p=p))
+            tokens.append(siguiente)
+            if parar_en is not None and siguiente in parar_en:
+                break
+        return tokens
+
+    # ---------------------------------------------- guardar y cargar
+    def guardar(self, ruta):
+        np.savez(ruta, config=json.dumps(self.config),
+                 **{f"p{i}": a_cpu(p.datos)
+                    for i, p in enumerate(self.parametros())})
+
+    @classmethod
+    def cargar(cls, ruta):
+        datos = np.load(ruta)
+        modelo = cls(**json.loads(str(datos["config"])))
+        for i, p in enumerate(modelo.parametros()):
+            p.datos = xp.asarray(datos[f"p{i}"], dtype=TIPO)
+        return modelo
+
+
+class AdamW:
+    """El optimizador que usan los modelos grandes: como 'peso -= tasa ×
+    derivada' (lección 3), pero con memoria del camino y pasos adaptables."""
+
+    def __init__(self, parametros, tasa=3e-4, betas=(0.9, 0.95),
+                 decaimiento=0.1, recorte=1.0):
+        self.p = parametros
+        self.tasa, self.b1, self.b2 = tasa, *betas
+        self.decaimiento, self.recorte = decaimiento, recorte
+        self.m = [xp.zeros_like(p.datos) for p in parametros]
+        self.v = [xp.zeros_like(p.datos) for p in parametros]
+        self.paso_n = 0
+
+    def limpiar(self):
+        for p in self.p:
+            p.grad = None
+
+    def paso(self):
+        self.paso_n += 1
+        # Si las derivadas son enormes, se recortan para no "brincar el valle".
+        norma = float(math.sqrt(sum(float((p.grad ** 2).sum())
+                                    for p in self.p if p.grad is not None)))
+        factor = min(1.0, self.recorte / (norma + 1e-6))
+        c1 = 1 - self.b1 ** self.paso_n
+        c2 = 1 - self.b2 ** self.paso_n
+        for p, m, v in zip(self.p, self.m, self.v):
+            if p.grad is None:
+                continue
+            g = p.grad * factor
+            m *= self.b1
+            m += (1 - self.b1) * g
+            v *= self.b2
+            v += (1 - self.b2) * g * g
+            if p.datos.ndim >= 2:  # el decaimiento solo a matrices
+                p.datos -= self.tasa * self.decaimiento * p.datos
+            p.datos -= self.tasa * (m / c1) / (xp.sqrt(v / c2) + 1e-8)
+        return norma
+
+
+def entrenar(modelo, tokens, pasos=1000, lote=16, tasa=3e-4, avisar_cada=100,
+             avisar=print, semilla=0, optim=None):
+    """Entrena con pedazos al azar del texto. Regresa el historial de error.
+    Pasa el mismo `optim` en varias llamadas para que no pierda su memoria."""
+    tokens = np.asarray(tokens)
+    t = modelo.config["contexto"]
+    if len(tokens) <= t + 1:
+        raise ValueError("Hace falta más texto que el tamaño del contexto.")
+    azar = np.random.default_rng(semilla)
+    optim = optim or AdamW(modelo.parametros(), tasa=tasa)
+    historial = []
+    for paso in range(1, pasos + 1):
+        inicios = azar.integers(0, len(tokens) - t - 1, size=lote)
+        x = np.stack([tokens[i:i + t] for i in inicios])
+        y = np.stack([tokens[i + 1:i + t + 1] for i in inicios])
+        optim.limpiar()
+        perdida = modelo.perdida(x, y)
+        perdida.backward()
+        optim.paso()
+        historial.append(float(a_cpu(perdida.datos)))
+        if avisar and (paso % avisar_cada == 0 or paso == 1):
+            reciente = historial[-avisar_cada:]
+            avisar(f"paso {paso}/{pasos} · error {sum(reciente) / len(reciente):.3f}"
+                   f"{' · GPU' if EN_GPU else ''}")
+    return historial

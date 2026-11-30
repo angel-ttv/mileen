@@ -65,13 +65,20 @@ class Tokenizador:
     # ------------------------------------------------------------- usar
     def piezas(self, texto):
         """Texto -> lista de piezas (para ver cómo lo corta)."""
+        # Un libro repite mucho las mismas palabras: cada palabra se corta
+        # una sola vez y se recuerda (así un libro entero tarda segundos).
+        if getattr(self, "_memoria", None) is None:
+            self._memoria = {}
         resultado = []
         for pedazo in PEDAZOS.findall(texto):
-            partes = list(pedazo)
-            for a, b in self.uniones:
-                if len(partes) == 1:
-                    break
-                partes = self._unir(partes, a, b)
+            partes = self._memoria.get(pedazo)
+            if partes is None:
+                partes = list(pedazo)
+                for a, b in self.uniones:
+                    if len(partes) == 1:
+                        break
+                    partes = self._unir(partes, a, b)
+                self._memoria[pedazo] = partes
             resultado.extend(partes)
         return resultado
 
