@@ -49,10 +49,10 @@ LIBROS = {
 }
 # Pon aquí .txt con tus notas y pláticas. .gitignore evita que se suban a
 # GitHub: tu repo es público y lo personal es solo de Jarvis.
-CARPETA_TUYA = "mis_textos"
-REPETIR_TUYOS = 3               # tus textos cuentan 3 veces más
 # Dónde vive Jarvis. En Colab apúntalo a tu Drive (ver arriba).
 CARPETA_SALIDA = os.environ.get("JARVIS_CARPETA", "jarvis")
+CARPETA_TUYA = os.path.join(CARPETA_SALIDA, "mis_textos")
+REPETIR_TUYOS = 3               # tus textos cuentan 3 veces más
 TAMANO_VOCAB = 2000
 
 if EN_GPU:   # Colab con GPU: el Jarvis "grande"
