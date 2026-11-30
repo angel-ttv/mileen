@@ -11,7 +11,7 @@ import os
 from gpt import GPT
 from tokenizador import Tokenizador
 
-CARPETA = "jarvis"
+CARPETA = os.environ.get("JARVIS_CARPETA", "jarvis")
 
 
 def main():

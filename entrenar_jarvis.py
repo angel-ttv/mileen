@@ -11,8 +11,19 @@ Qué hace:
   3. Entrena el tokenizador con todo ese texto.
   4. Entrena el GPT y cada rato muestra qué ya sabe escribir.
   5. Guarda todo en la carpeta jarvis/ (tokenizador + modelo).
+
+Memoria (se guarda solo):
+  - Cada ronda guarda a Jarvis. Si Colab se corta, lo pierdes a lo mucho una
+    ronda.
+  - Si ya existe un Jarvis guardado, NO empieza de cero: lo carga y sigue
+    aprendiendo desde donde se quedó (y usa el mismo tokenizador).
+  - Para que sobreviva aunque Colab se borre, guárdalo en tu Google Drive:
+        from google.colab import drive; drive.mount('/content/drive')
+        %env JARVIS_CARPETA=/content/drive/MyDrive/jarvis
+  - Para empezar de cero de verdad: borra esa carpeta.
 """
 import glob
+import json
 import os
 import time
 import urllib.request
@@ -25,15 +36,23 @@ from tokenizador import Tokenizador
 
 # --------------------------------------------------------------- ajustes
 # Libros de autores que murieron hace siglos (dominio público).
+# Varias direcciones por libro: si una falla (Gutenberg a veces rechaza a
+# Colab con "503"), prueba la siguiente.
 LIBROS = {
-    "Don Quijote (Cervantes)":
+    "Don Quijote (Cervantes)": [
         "https://www.gutenberg.org/cache/epub/2000/pg2000.txt",
+        "https://www.gutenberg.org/ebooks/2000.txt.utf-8",
+        "https://www.gutenberg.org/files/2000/2000-0.txt",
+        "https://gutenberg.pglaf.org/2/0/0/2000/2000-0.txt",
+        "https://aleph.gutenberg.org/2/0/0/2000/2000-0.txt",
+    ],
 }
 # Pon aquí .txt con tus notas y pláticas. .gitignore evita que se suban a
 # GitHub: tu repo es público y lo personal es solo de Jarvis.
 CARPETA_TUYA = "mis_textos"
 REPETIR_TUYOS = 3               # tus textos cuentan 3 veces más
-CARPETA_SALIDA = "jarvis"
+# Dónde vive Jarvis. En Colab apúntalo a tu Drive (ver arriba).
+CARPETA_SALIDA = os.environ.get("JARVIS_CARPETA", "jarvis")
 TAMANO_VOCAB = 2000
 
 if EN_GPU:   # Colab con GPU: el Jarvis "grande"
@@ -45,12 +64,31 @@ else:        # sin GPU: uno chiquito para probar que todo funciona
 INICIOS = ["En un lugar", "Jarvis,", "Dijo Sancho"]
 
 
-def bajar_libro(nombre, url):
-    ruta = os.path.join(CARPETA_SALIDA, "libros",
-                        url.rsplit("/", 1)[-1])
+def bajar_libro(nombre, urls):
+    archivo = "".join(c if c.isalnum() else "_" for c in nombre) + ".txt"
+    ruta = os.path.join(CARPETA_SALIDA, "libros", archivo)
     if not os.path.exists(ruta):
         print(f"Bajando {nombre}...")
-        urllib.request.urlretrieve(url, ruta)
+        ultimo_error = None
+        for intento in range(3):
+            for url in urls:
+                try:
+                    pedido = urllib.request.Request(
+                        url, headers={"User-Agent": "Mileen/1.0 (estudio)"})
+                    with urllib.request.urlopen(pedido, timeout=60) as r:
+                        datos = r.read().decode("utf-8", errors="replace")
+                    if len(datos) > 10_000:
+                        with open(ruta, "w", encoding="utf-8") as f:
+                            f.write(datos)
+                        break
+                except Exception as error:  # noqa: BLE001
+                    ultimo_error = error
+                    print(f"   {url.split('/')[2]}: {error}")
+            if os.path.exists(ruta):
+                break
+            time.sleep(10 * (intento + 1))
+        if not os.path.exists(ruta):
+            raise RuntimeError(ultimo_error)
     texto = open(ruta, encoding="utf-8").read()
     # Quitar el aviso legal de Gutenberg del principio y del final.
     inicio = texto.find("*** START OF")
@@ -62,11 +100,17 @@ def bajar_libro(nombre, url):
 
 def juntar_texto():
     partes = []
-    for nombre, url in LIBROS.items():
+    for nombre, urls in LIBROS.items():
         try:
-            partes.append(bajar_libro(nombre, url))
+            partes.append(bajar_libro(nombre, urls))
         except Exception as error:  # noqa: BLE001
             print(f"No se pudo bajar {nombre}: {error}")
+    # También cualquier .txt que subas a mano a jarvis/libros/.
+    for ruta in sorted(glob.glob(os.path.join(CARPETA_SALIDA, "libros", "*.txt"))):
+        if os.path.basename(ruta) not in {"".join(c if c.isalnum() else "_"
+                                                 for c in n) + ".txt"
+                                         for n in LIBROS}:
+            partes.append(open(ruta, encoding="utf-8").read())
     tuyos = sorted(glob.glob(os.path.join(CARPETA_TUYA, "*.txt")))
     for ruta in tuyos:
         partes.extend([open(ruta, encoding="utf-8").read()] * REPETIR_TUYOS)
@@ -78,6 +122,16 @@ def juntar_texto():
     return texto
 
 
+def guardar_seguro(modelo, ruta_modelo, ruta_progreso, hechos):
+    """Guarda primero en un archivo temporal y luego lo cambia de nombre.
+    Así, si Colab se corta a medio guardar, el Jarvis anterior no se daña."""
+    temporal = ruta_modelo.replace(".npz", ".tmp.npz")
+    modelo.guardar(temporal)
+    os.replace(temporal, ruta_modelo)
+    with open(ruta_progreso, "w") as f:
+        json.dump({"pasos_hechos": hechos}, f)
+
+
 def main():
     os.makedirs(os.path.join(CARPETA_SALIDA, "libros"), exist_ok=True)
     os.makedirs(CARPETA_TUYA, exist_ok=True)
@@ -86,28 +140,45 @@ def main():
     texto = juntar_texto()
     print(f"Texto total: {len(texto) / 1e6:.1f} millones de letras")
 
+    ruta_tok = os.path.join(CARPETA_SALIDA, "tokenizador.json")
+    ruta_modelo = os.path.join(CARPETA_SALIDA, "jarvis_v0.npz")
+    ruta_progreso = os.path.join(CARPETA_SALIDA, "progreso.json")
+
     t0 = time.time()
-    tok = Tokenizador().entrenar(texto, tamano=TAMANO_VOCAB)
+    if os.path.exists(ruta_tok):
+        # Ya tiene "diccionario": se reusa. Si lo cambiáramos, los números
+        # dejarían de significar lo mismo y Jarvis se confundiría.
+        tok = Tokenizador.cargar(ruta_tok)
+        print("Tokenizador: reusando el guardado")
+    else:
+        tok = Tokenizador().entrenar(texto, tamano=TAMANO_VOCAB)
+        tok.guardar(ruta_tok)
     tokens = tok.codificar(texto)
-    tok.guardar(os.path.join(CARPETA_SALIDA, "tokenizador.json"))
     print(f"Tokenizador: {len(tok.vocabulario)} piezas, {len(tokens):,} "
           f"tokens ({time.time() - t0:.0f} s)")
 
-    modelo = GPT(vocabulario=len(tok.vocabulario), **CONFIG)
+    hechos_antes = 0
+    if os.path.exists(ruta_modelo):
+        modelo = GPT.cargar(ruta_modelo)
+        if os.path.exists(ruta_progreso):
+            hechos_antes = json.load(open(ruta_progreso))["pasos_hechos"]
+        print(f"🧠 Jarvis encontrado: sigue desde el paso {hechos_antes:,}")
+    else:
+        modelo = GPT(vocabulario=len(tok.vocabulario), **CONFIG)
+        print("🐣 Jarvis nuevo, empieza de cero")
     print(f"Jarvis v0: {modelo.cuantos_parametros():,} parámetros\n")
 
-    ruta_modelo = os.path.join(CARPETA_SALIDA, "jarvis_v0.npz")
     optim = AdamW(modelo.parametros(), tasa=TASA)
     bloque = max(PASOS // 6, 1)
     t0 = time.time()
     for ronda in range(PASOS // bloque):
         entrenar(modelo, tokens, pasos=bloque, lote=LOTE, tasa=TASA,
-                 avisar_cada=max(bloque // 2, 1), semilla=ronda,
-                 optim=optim)
-        modelo.guardar(ruta_modelo)
-        hechos = (ronda + 1) * bloque
-        print(f"--- {hechos}/{PASOS} pasos · {time.time() - t0:.0f} s · "
-              "así escribe Jarvis ahora:")
+                 avisar_cada=max(bloque // 2, 1),
+                 semilla=hechos_antes + ronda, optim=optim)
+        hechos = hechos_antes + (ronda + 1) * bloque
+        guardar_seguro(modelo, ruta_modelo, ruta_progreso, hechos)
+        print(f"--- {hechos:,} pasos en total · {time.time() - t0:.0f} s · "
+              "💾 guardado · así escribe Jarvis ahora:")
         for inicio in INICIOS:
             ids = modelo.generar(tok.codificar(inicio), cuantos=40,
                                  temperatura=0.8,
