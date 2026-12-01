@@ -6,7 +6,7 @@ Así, sesión por sesión, Jarvis va leyendo toda la Wikipedia.
 
 Uso en Colab (después de montar tu Drive y poner JARVIS_CARPETA):
     !pip install -q datasets
-    !python wikipedia.py --mb 200
+    !python wikipedia.py --mb 400 --solo-nueva
 
 Notas:
   - Solo usa la librería `datasets` para BAJAR el texto. No trae ningún
@@ -15,6 +15,11 @@ Notas:
     vez se baja otra vez completa.
   - Para que Jarvis lea solo la parte nueva (y no repita las viejas), usa
     --solo-nueva: mueve las partes anteriores a jarvis/leidos/.
+  - Si ya tenías un wikipedia_es.txt bajado con la celda vieja, lo detecta
+    y sigue después de esos artículos (no los vuelve a bajar).
+  - Tamaño recomendado por sesión: 400 MB. Con 8,000 pasos Jarvis lee cada
+    artículo como 2 veces. Más grande no conviene: convertir a tokens usa
+    mucha RAM de Colab.
 """
 import argparse
 import glob
@@ -38,6 +43,30 @@ def limpiar(texto):
     return re.sub(r"\n{3,}", "\n\n", texto).strip()
 
 
+def articulos_ya_leidos(ds, carpeta):
+    """Para un wikipedia_es.txt que se bajó antes de existir este archivo
+    (sin wikipedia_progreso.json): cuenta cuántos artículos trae, recorriendo
+    la Wikipedia en el mismo orden hasta juntar los mismos MB. Así la
+    siguiente parte empieza justo donde se quedó y no se repite nada."""
+    viejos = [r for r in glob.glob(os.path.join(carpeta, "*", "wikipedia_es.txt"))]
+    if not viejos:
+        return 0
+    meta = sum(os.path.getsize(r) for r in viejos)
+    print(f"🔎 Encontré {meta / 1e6:.0f} MB de Wikipedia bajados antes. "
+          "Contando hasta dónde llegaste (unos minutos)...")
+    vistos, total = 0, 0
+    for art in ds:
+        vistos += 1
+        texto = limpiar(art["text"])
+        if len(texto) < MIN_LETRAS:
+            continue
+        total += len((art["title"] + "\n\n" + texto + "\n\n").encode("utf-8"))
+        if total >= meta:
+            break
+    print(f"   Ya habías leído hasta el artículo {vistos:,}")
+    return vistos
+
+
 def leer_parte(carpeta, mb, solo_nueva=False):
     libros = os.path.join(carpeta, "libros")
     os.makedirs(libros, exist_ok=True)
@@ -45,11 +74,18 @@ def leer_parte(carpeta, mb, solo_nueva=False):
     prog = {"vistos": 0, "parte": 0}
     if os.path.exists(ruta_prog):
         prog = json.load(open(ruta_prog))
+    else:
+        from datasets import load_dataset
+        prog["vistos"] = articulos_ya_leidos(
+            load_dataset("wikimedia/wikipedia", "20231101.es",
+                         split="train", streaming=True), carpeta)
 
     if solo_nueva:
         leidos = os.path.join(carpeta, "leidos")
         os.makedirs(leidos, exist_ok=True)
         for vieja in glob.glob(os.path.join(libros, "wikipedia_es*.txt")):
+            if os.path.exists(os.path.join(leidos, os.path.basename(vieja))):
+                os.remove(os.path.join(leidos, os.path.basename(vieja)))
             shutil.move(vieja, os.path.join(leidos, os.path.basename(vieja)))
 
     from datasets import load_dataset   # solo para bajar el texto
