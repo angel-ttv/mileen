@@ -23,6 +23,7 @@ Memoria (se guarda solo):
   - Para empezar de cero de verdad: borra esa carpeta.
 """
 import glob
+import hashlib
 import json
 import os
 import time
@@ -61,6 +62,9 @@ if EN_GPU:   # Colab con GPU: el Jarvis "grande"
 else:        # sin GPU: uno chiquito para probar que todo funciona
     CONFIG = dict(contexto=64, d=96, capas=2, cabezas=4)
     PASOS, LOTE, TASA = 300, 8, 1e-3
+# Puedes cambiar los pasos sin tocar el código:  %env JARVIS_PASOS=8000
+PASOS = int(os.environ.get("JARVIS_PASOS", PASOS))
+LOTE = int(os.environ.get("JARVIS_LOTE", LOTE))
 INICIOS = ["En un lugar", "Jarvis,", "Dijo Sancho"]
 
 
@@ -122,6 +126,29 @@ def juntar_texto():
     return texto
 
 
+def tokens_con_memoria(tok, texto, ruta_tok):
+    """Convierte el texto a tokens UNA sola vez y lo guarda en la carpeta de
+    Jarvis (tu Drive). La próxima vez, si el texto y el tokenizador son los
+    mismos, solo lo carga: 200 MB pasan de ~20 minutos a segundos.
+
+    La "huella" (hash) es como la huella digital del texto: si cambia una
+    sola letra o el tokenizador, la huella cambia y se vuelve a calcular."""
+    huella = hashlib.md5(texto.encode("utf-8"))
+    huella.update(open(ruta_tok, "rb").read())
+    ruta = os.path.join(CARPETA_SALIDA, f"tokens_{huella.hexdigest()[:12]}.npy")
+    if os.path.exists(ruta):
+        print("⚡ Tokens ya calculados: cargando de la carpeta de Jarvis")
+        return np.load(ruta).astype(np.int32)
+    if len(texto) > 5_000_000:
+        print("Convirtiendo el texto a tokens (solo esta vez, puede tardar)...")
+    ids = np.array(tok.codificar(texto), dtype=np.uint16)  # cabe hasta 65,535
+    # Los tokens de textos viejos ya no sirven: se borran para ahorrar espacio.
+    for viejo in glob.glob(os.path.join(CARPETA_SALIDA, "tokens_*.npy")):
+        os.remove(viejo)
+    np.save(ruta, ids)
+    return ids.astype(np.int32)
+
+
 def guardar_seguro(modelo, ruta_modelo, ruta_progreso, hechos):
     """Guarda primero en un archivo temporal y luego lo cambia de nombre.
     Así, si Colab se corta a medio guardar, el Jarvis anterior no se daña."""
@@ -153,7 +180,7 @@ def main():
     else:
         tok = Tokenizador().entrenar(texto, tamano=TAMANO_VOCAB)
         tok.guardar(ruta_tok)
-    tokens = tok.codificar(texto)
+    tokens = tokens_con_memoria(tok, texto, ruta_tok)
     print(f"Tokenizador: {len(tok.vocabulario)} piezas, {len(tokens):,} "
           f"tokens ({time.time() - t0:.0f} s)")
 
