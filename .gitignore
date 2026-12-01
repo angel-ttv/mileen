@@ -4,3 +4,6 @@ __pycache__/
 mis_textos/
 jarvis/
 *.npz
+# El tokenizador de C++ ya compilado (se compila solo en cada compu).
+tokenizar
+tokenizar.exe

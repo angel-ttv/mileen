@@ -26,6 +26,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import time
 import urllib.request
 
@@ -139,9 +140,31 @@ def tokens_con_memoria(tok, texto, ruta_tok):
     if os.path.exists(ruta):
         print("⚡ Tokens ya calculados: cargando de la carpeta de Jarvis")
         return np.load(ruta).astype(np.int32)
+    # Primero con el tokenizador de C++ (tokenizar.cpp): ~100 veces más rápido.
+    from tokenizador_rapido import codificar_rapido
+    t0 = time.time()
+    ids = codificar_rapido(ruta_tok, texto)
+    if ids is not None:
+        print(f"⚡ Tokens con C++ en {time.time() - t0:.0f} s")
+        for viejo in glob.glob(os.path.join(CARPETA_SALIDA, "tokens_*.npy")):
+            os.remove(viejo)
+        np.save(ruta, ids)
+        return ids.astype(np.int32)
     if len(texto) > 5_000_000:
-        print("Convirtiendo el texto a tokens (solo esta vez, puede tardar)...")
-    ids = np.array(tok.codificar(texto), dtype=np.uint16)  # cabe hasta 65,535
+        print("Convirtiendo el texto a tokens con Python (puede tardar)...")
+    # Por pedazos de 10 millones de letras: así no se acaba la RAM de Colab
+    # con textos grandes. Se corta siempre antes de un " palabra" para que
+    # quede exactamente igual que convertirlo todo de una vez.
+    pedazos, inicio, PASO = [], 0, 10_000_000
+    corte = re.compile(r"\S \S")
+    while inicio < len(texto):
+        m = corte.search(texto, inicio + PASO)
+        fin = m.start() + 1 if m else len(texto)
+        pedazos.append(np.array(tok.codificar(texto[inicio:fin]),
+                                dtype=np.uint16))   # cabe hasta 65,535
+        inicio = fin
+        print(f"   {100 * inicio / len(texto):.0f}%", flush=True)
+    ids = np.concatenate(pedazos)
     # Los tokens de textos viejos ya no sirven: se borran para ahorrar espacio.
     for viejo in glob.glob(os.path.join(CARPETA_SALIDA, "tokens_*.npy")):
         os.remove(viejo)
