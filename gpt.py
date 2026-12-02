@@ -13,8 +13,8 @@ import math
 
 import numpy as np
 
-from tensor import (EN_GPU, TIPO, Tensor, a_cpu, capa_norma, embedding,
-                    entropia_cruzada, parametro, xp)
+from tensor import (EN_GPU, TIPO, Tensor, a_cpu, atencion_causal, capa_norma,
+                    embedding, entropia_cruzada, lineal, parametro, xp)
 
 
 def _normal(azar, *forma, escala=0.02):
@@ -27,7 +27,7 @@ class Lineal:
         self.b = parametro(xp.zeros(salida, dtype=TIPO))
 
     def __call__(self, x):
-        return x @ self.w + self.b
+        return lineal(x, self.w, self.b)   # Mileen 1.8: una sola operación
 
     def parametros(self):
         return [self.w, self.b]
@@ -60,6 +60,7 @@ class Atencion:
         mascara = np.triu(np.full((contexto, contexto), -1e9), k=1)
         self.mascara = xp.asarray(mascara, dtype=TIPO)
         self.ultima = None  # para ver a qué le puso atención
+        self.mirar = False  # True para guardar `ultima` (gasta memoria)
 
     def __call__(self, x):
         b, t, d = x.forma
@@ -69,10 +70,11 @@ class Atencion:
             return z.reformar(b, t, self.h, hd).trasponer(0, 2, 1, 3)
 
         q, k, v = cabezas(self.q(x)), cabezas(self.k(x)), cabezas(self.v(x))
-        puntajes = (q @ k.trasponer(0, 1, 3, 2)) * (1.0 / math.sqrt(hd))
-        pesos = (puntajes + Tensor(self.mascara[:t, :t])).softmax()
-        self.ultima = pesos.datos
-        mezcla = (pesos @ v).trasponer(0, 2, 1, 3).reformar(b, t, d)
+        # Mileen 1.8: puntajes -> escala -> máscara -> softmax -> mezclar,
+        # todo en una operación que gasta mucha menos memoria (tensor.py).
+        atendido = atencion_causal(q, k, v, self.mascara)
+        self.ultima = atendido.probabilidades if self.mirar else None
+        mezcla = atendido.trasponer(0, 2, 1, 3).reformar(b, t, d)
         return self.salida(mezcla)
 
     def parametros(self):

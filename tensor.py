@@ -217,9 +217,10 @@ def capa_norma(x, gamma, beta, eps=1e-5):
     inv = 1.0 / xp.sqrt(var + eps)
     xn = (d - mu) * inv
     sal = Tensor(xn * gamma.datos + beta.datos, (x, gamma, beta))
+    n = d.shape[-1]
+    del d   # Mileen 1.8: la derivada no lo necesita, no lo guardamos
 
     def atras(g):
-        n = d.shape[-1]
         gxn = g * gamma.datos
         gx = inv / n * (n * gxn - gxn.sum(axis=-1, keepdims=True)
                         - xn * (gxn * xn).sum(axis=-1, keepdims=True))
@@ -227,6 +228,63 @@ def capa_norma(x, gamma, beta, eps=1e-5):
         gamma._sumar_grad(_ajustar(g * xn, gamma.forma))
         beta._sumar_grad(_ajustar(g, beta.forma))
     sal._atras = atras
+    return sal
+
+
+def lineal(x, w, b):
+    """Mileen 1.8: x @ w + b en UNA sola operación.
+
+    Antes eran dos (multiplicar y luego sumar), y la derivada de w se
+    calculaba por cada texto del lote y luego se sumaba: mucha memoria de
+    más. Aquí se aplana el lote y sale en una sola multiplicación grande,
+    que es lo que mejor hace una GPU."""
+    forma = x.forma
+    x2 = x.datos.reshape(-1, forma[-1])
+    sal = x2 @ w.datos
+    sal += b.datos
+    sal = Tensor(sal.reshape(*forma[:-1], -1), (x, w, b))
+
+    def atras(g):
+        g2 = g.reshape(-1, g.shape[-1])
+        if x.requiere_grad:
+            x._sumar_grad((g2 @ w.datos.T).reshape(forma))
+        w._sumar_grad(x2.T @ g2)
+        b._sumar_grad(g2.sum(axis=0))
+    sal._atras = atras
+    return sal
+
+
+def atencion_causal(q, k, v, mascara):
+    """Mileen 1.8: toda la atención en UNA operación (q, k, v: lote ×
+    cabezas × largo × hd).
+
+    Antes eran 5 pasos y cada uno guardaba una tabla de largo × largo (la
+    más pesada de todo Jarvis). Ahora solo se guarda UNA (las
+    probabilidades) y las cuentas se hacen encima de la misma memoria.
+
+    Truco para la derivada (el de "FlashAttention"): la suma que necesita
+    softmax, Σ dp·p, es igual a g · salida, que es muchísimo más chica."""
+    escala = TIPO(1.0 / np.sqrt(q.forma[-1]))
+    t = q.forma[-2]
+    p = q.datos @ xp.swapaxes(k.datos, -1, -2)
+    p *= escala
+    p += mascara[:t, :t]
+    p -= p.max(axis=-1, keepdims=True)
+    xp.exp(p, out=p)
+    p /= p.sum(axis=-1, keepdims=True)
+    salida = p @ v.datos
+    sal = Tensor(salida, (q, k, v))
+
+    def atras(g):
+        v._sumar_grad(xp.swapaxes(p, -1, -2) @ g)
+        dp = g @ xp.swapaxes(v.datos, -1, -2)
+        dp -= (g * salida).sum(axis=-1, keepdims=True)
+        dp *= p
+        dp *= escala
+        q._sumar_grad(dp @ k.datos)
+        k._sumar_grad(xp.swapaxes(dp, -1, -2) @ q.datos)
+    sal._atras = atras
+    sal.probabilidades = p
     return sal
 
 
