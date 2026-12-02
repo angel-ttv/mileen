@@ -66,6 +66,10 @@ else:        # sin GPU: uno chiquito para probar que todo funciona
 # Puedes cambiar los pasos sin tocar el código:  %env JARVIS_PASOS=8000
 PASOS = int(os.environ.get("JARVIS_PASOS", PASOS))
 LOTE = int(os.environ.get("JARVIS_LOTE", LOTE))
+# Lotes acumulados (Mileen 1.6): para un Jarvis grande que no cabe con lote
+# grande. Ej. JARVIS_LOTE=8 + JARVIS_ACUMULAR=8 aprende como lote de 64.
+#   %env JARVIS_ACUMULAR=8
+ACUMULAR = int(os.environ.get("JARVIS_ACUMULAR", 1))
 # Tasa de aprendizaje que baja poco a poco (coseno) de TASA a TASA/10.
 # META = en qué paso total llega al mínimo. Si se acaba la META, se queda
 # en el mínimo (sigue aprendiendo, pero fino).   %env JARVIS_META=150000
@@ -243,7 +247,8 @@ def main():
         return tasa_coseno(paso, TASA, TASA / 10, META, calentar=calentar,
                            inicio=hechos_antes)
 
-    print(f"Tasa ahora: {tasa_fn(hechos_antes + 1):.2e} · lote {LOTE} · "
+    print(f"Tasa ahora: {tasa_fn(hechos_antes + 1):.2e} · lote {LOTE}"
+          f"{f' × {ACUMULAR} acumulados' if ACUMULAR > 1 else ''} · "
           f"meta {META:,} pasos")
     print(f"Error de prueba al empezar: "
           f"{evaluar(modelo, tokens_prueba, lote=LOTE):.3f}\n")
@@ -255,7 +260,8 @@ def main():
         entrenar(modelo, tokens, pasos=bloque, lote=LOTE, tasa=TASA,
                  avisar_cada=max(bloque // 2, 1),
                  semilla=hechos_antes + ronda, optim=optim,
-                 tasa_fn=tasa_fn, paso_inicial=hechos_ronda)
+                 tasa_fn=tasa_fn, paso_inicial=hechos_ronda,
+                 acumular=ACUMULAR)
         hechos = hechos_ronda + bloque
         guardar_seguro(modelo, ruta_modelo, ruta_progreso, hechos)
         temporal = ruta_optim.replace(".npz", ".tmp.npz")

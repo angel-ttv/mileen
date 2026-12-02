@@ -260,10 +260,14 @@ def evaluar(modelo, tokens, lotes=20, lote=32, semilla=123):
 
 
 def entrenar(modelo, tokens, pasos=1000, lote=16, tasa=3e-4, avisar_cada=100,
-             avisar=print, semilla=0, optim=None, tasa_fn=None, paso_inicial=0):
+             avisar=print, semilla=0, optim=None, tasa_fn=None, paso_inicial=0,
+             acumular=1):
     """Entrena con pedazos al azar del texto. Regresa el historial de error.
     Pasa el mismo `optim` en varias llamadas para que no pierda su memoria.
-    `tasa_fn(paso_global)`: si la pasas, la tasa cambia en cada paso."""
+    `tasa_fn(paso_global)`: si la pasas, la tasa cambia en cada paso.
+    `acumular` (Mileen 1.6): junta las derivadas de varios lotes antes de dar
+    un paso. lote=8, acumular=8 aprende como un lote de 64, pero solo ocupa
+    la memoria de 8. Así cabe un Jarvis grande en la GPU."""
     tokens = np.asarray(tokens)
     t = modelo.config["contexto"]
     if len(tokens) <= t + 1:
@@ -271,17 +275,23 @@ def entrenar(modelo, tokens, pasos=1000, lote=16, tasa=3e-4, avisar_cada=100,
     azar = np.random.default_rng(semilla)
     optim = optim or AdamW(modelo.parametros(), tasa=tasa)
     historial = []
+    acumular = max(int(acumular), 1)
     for paso in range(1, pasos + 1):
-        inicios = azar.integers(0, len(tokens) - t - 1, size=lote)
-        x = np.stack([tokens[i:i + t] for i in inicios])
-        y = np.stack([tokens[i + 1:i + t + 1] for i in inicios])
         if tasa_fn is not None:
             optim.tasa = tasa_fn(paso_inicial + paso)
         optim.limpiar()
-        perdida = modelo.perdida(x, y)
-        perdida.backward()
+        suma = 0.0
+        for _ in range(acumular):
+            inicios = azar.integers(0, len(tokens) - t - 1, size=lote)
+            x = np.stack([tokens[i:i + t] for i in inicios])
+            y = np.stack([tokens[i + 1:i + t + 1] for i in inicios])
+            perdida = modelo.perdida(x, y)
+            # Cada pedazo cuenta 1/acumular: al final las derivadas suman
+            # el promedio, igual que si fuera un solo lote grande.
+            (perdida * (1.0 / acumular)).backward()
+            suma = suma + perdida.datos   # se queda en la GPU, sin esperar
         optim.paso()
-        historial.append(float(a_cpu(perdida.datos)))
+        historial.append(float(a_cpu(suma)) / acumular)
         if avisar and (paso % avisar_cada == 0 or paso == 1):
             reciente = historial[-avisar_cada:]
             avisar(f"paso {paso}/{pasos} · error {sum(reciente) / len(reciente):.3f}"
