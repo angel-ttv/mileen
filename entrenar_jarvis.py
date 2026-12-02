@@ -32,7 +32,7 @@ import urllib.request
 
 import numpy as np
 
-from gpt import GPT, AdamW, entrenar
+from gpt import GPT, AdamW, entrenar, evaluar, tasa_coseno
 from tensor import EN_GPU
 from tokenizador import Tokenizador
 
@@ -66,6 +66,13 @@ else:        # sin GPU: uno chiquito para probar que todo funciona
 # Puedes cambiar los pasos sin tocar el código:  %env JARVIS_PASOS=8000
 PASOS = int(os.environ.get("JARVIS_PASOS", PASOS))
 LOTE = int(os.environ.get("JARVIS_LOTE", LOTE))
+# Tasa de aprendizaje que baja poco a poco (coseno) de TASA a TASA/10.
+# META = en qué paso total llega al mínimo. Si se acaba la META, se queda
+# en el mínimo (sigue aprendiendo, pero fino).   %env JARVIS_META=150000
+TASA = float(os.environ.get("JARVIS_TASA", TASA))
+META = int(os.environ.get("JARVIS_META", 150_000))
+CALENTAR = 300            # pasos de subida suave si el optimizador es nuevo
+PRUEBA = 0.005            # el 0.5% final del texto nunca se usa para aprender
 INICIOS = ["En un lugar", "Jarvis,", "Dijo Sancho"]
 
 
@@ -193,6 +200,7 @@ def main():
     ruta_tok = os.path.join(CARPETA_SALIDA, "tokenizador.json")
     ruta_modelo = os.path.join(CARPETA_SALIDA, "jarvis_v0.npz")
     ruta_progreso = os.path.join(CARPETA_SALIDA, "progreso.json")
+    ruta_optim = os.path.join(CARPETA_SALIDA, "optimizador_v0.npz")
 
     t0 = time.time()
     if os.path.exists(ruta_tok):
@@ -218,16 +226,44 @@ def main():
         print("🐣 Jarvis nuevo, empieza de cero")
     print(f"Jarvis v0: {modelo.cuantos_parametros():,} parámetros\n")
 
+    # Texto de prueba: un pedazo que Jarvis nunca ve al aprender. Si su error
+    # baja, de verdad está aprendiendo el idioma (no memorizando).
+    corte = int(len(tokens) * (1 - PRUEBA))
+    tokens_prueba, tokens = tokens[corte:], tokens[:corte]
+
     optim = AdamW(modelo.parametros(), tasa=TASA)
+    calentar = CALENTAR
+    if os.path.exists(ruta_optim) and optim.cargar(ruta_optim):
+        calentar = 0
+        print("🧭 Optimizador: sigue con su memoria")
+    else:
+        print(f"🧭 Optimizador: nuevo (sube la tasa suave {CALENTAR} pasos)")
+
+    def tasa_fn(paso):
+        return tasa_coseno(paso, TASA, TASA / 10, META, calentar=calentar,
+                           inicio=hechos_antes)
+
+    print(f"Tasa ahora: {tasa_fn(hechos_antes + 1):.2e} · lote {LOTE} · "
+          f"meta {META:,} pasos")
+    print(f"Error de prueba al empezar: "
+          f"{evaluar(modelo, tokens_prueba, lote=LOTE):.3f}\n")
+
     bloque = max(PASOS // 6, 1)
     t0 = time.time()
     for ronda in range(PASOS // bloque):
+        hechos_ronda = hechos_antes + ronda * bloque
         entrenar(modelo, tokens, pasos=bloque, lote=LOTE, tasa=TASA,
                  avisar_cada=max(bloque // 2, 1),
-                 semilla=hechos_antes + ronda, optim=optim)
-        hechos = hechos_antes + (ronda + 1) * bloque
+                 semilla=hechos_antes + ronda, optim=optim,
+                 tasa_fn=tasa_fn, paso_inicial=hechos_ronda)
+        hechos = hechos_ronda + bloque
         guardar_seguro(modelo, ruta_modelo, ruta_progreso, hechos)
+        temporal = ruta_optim.replace(".npz", ".tmp.npz")
+        optim.guardar(temporal)
+        os.replace(temporal, ruta_optim)
+        prueba = evaluar(modelo, tokens_prueba, lote=LOTE)
         print(f"--- {hechos:,} pasos en total · {time.time() - t0:.0f} s · "
+              f"tasa {optim.tasa:.2e} · 🧪 error de prueba {prueba:.3f} · "
               "💾 guardado · así escribe Jarvis ahora:")
         for inicio in INICIOS:
             ids = modelo.generar(tok.codificar(inicio), cuantos=40,

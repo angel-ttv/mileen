@@ -15,6 +15,9 @@ import numpy as np
 def _elegir_calculadora():
     """CuPy si hay GPU (Colab), si no NumPy. MILEEN_GPU=0 fuerza NumPy."""
     if os.getenv("MILEEN_GPU", "1") != "0":
+        # TF32: en GPUs nuevas (L4, A100) multiplica matrices ~2-3 veces más
+        # rápido casi sin perder precisión. En la T4 no hace nada.
+        os.environ.setdefault("CUPY_TF32", "1")
         try:
             import cupy as cp
             if cp.cuda.runtime.getDeviceCount() > 0:

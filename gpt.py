@@ -190,8 +190,10 @@ class AdamW:
     def paso(self):
         self.paso_n += 1
         # Si las derivadas son enormes, se recortan para no "brincar el valle".
-        norma = float(math.sqrt(sum(float((p.grad ** 2).sum())
-                                    for p in self.p if p.grad is not None)))
+        # La suma se hace TODA en la GPU y se pide una sola vez (antes se
+        # pedía una vez por cada parámetro y la GPU se quedaba esperando).
+        con_grad = [p for p in self.p if p.grad is not None]
+        norma = float(xp.sqrt(sum((p.grad * p.grad).sum() for p in con_grad)))
         factor = min(1.0, self.recorte / (norma + 1e-6))
         c1 = 1 - self.b1 ** self.paso_n
         c2 = 1 - self.b2 ** self.paso_n
@@ -208,11 +210,60 @@ class AdamW:
             p.datos -= self.tasa * (m / c1) / (xp.sqrt(v / c2) + 1e-8)
         return norma
 
+    # ------------------------------------------- memoria del optimizador
+    def guardar(self, ruta):
+        """Guarda la 'memoria del camino' (m y v). Sin esto, cada vez que
+        vuelves a correr Colab el optimizador empieza ciego y el error brinca."""
+        np.savez(ruta, paso_n=self.paso_n,
+                 **{f"m{i}": a_cpu(m) for i, m in enumerate(self.m)},
+                 **{f"v{i}": a_cpu(v) for i, v in enumerate(self.v)})
+
+    def cargar(self, ruta):
+        """Regresa True si la memoria guardada le queda a este modelo."""
+        datos = np.load(ruta)
+        if any(f"m{i}" not in datos or datos[f"m{i}"].shape != m.shape
+               for i, m in enumerate(self.m)):
+            return False   # el modelo creció o cambió: memoria nueva
+        self.m = [xp.asarray(datos[f"m{i}"], dtype=TIPO)
+                  for i in range(len(self.m))]
+        self.v = [xp.asarray(datos[f"v{i}"], dtype=TIPO)
+                  for i in range(len(self.v))]
+        self.paso_n = int(datos["paso_n"])
+        return True
+
+
+def tasa_coseno(paso, maxima, minima, meta, calentar=0, inicio=0):
+    """Tasa de aprendizaje que baja suave como media ola (coseno):
+    empieza en `maxima` y llega a `minima` en el paso `meta`.
+    `calentar`: los primeros pasos después de `inicio` sube poco a poco,
+    para no dar un brinco si el optimizador empieza sin memoria."""
+    avance = min(paso / max(meta, 1), 1.0)
+    tasa = minima + 0.5 * (maxima - minima) * (1 + math.cos(math.pi * avance))
+    if calentar and paso - inicio < calentar:
+        tasa *= (paso - inicio + 1) / calentar
+    return tasa
+
+
+def evaluar(modelo, tokens, lotes=20, lote=32, semilla=123):
+    """Error en texto que el modelo NUNCA usó para aprender (error de prueba).
+    Siempre los mismos pedazos, para comparar ronda contra ronda."""
+    tokens = np.asarray(tokens)
+    t = modelo.config["contexto"]
+    azar = np.random.default_rng(semilla)
+    total = 0.0
+    for _ in range(lotes):
+        inicios = azar.integers(0, len(tokens) - t - 1, size=lote)
+        x = np.stack([tokens[i:i + t] for i in inicios])
+        y = np.stack([tokens[i + 1:i + t + 1] for i in inicios])
+        total += float(a_cpu(modelo.perdida(x, y).datos))
+    return total / lotes
+
 
 def entrenar(modelo, tokens, pasos=1000, lote=16, tasa=3e-4, avisar_cada=100,
-             avisar=print, semilla=0, optim=None):
+             avisar=print, semilla=0, optim=None, tasa_fn=None, paso_inicial=0):
     """Entrena con pedazos al azar del texto. Regresa el historial de error.
-    Pasa el mismo `optim` en varias llamadas para que no pierda su memoria."""
+    Pasa el mismo `optim` en varias llamadas para que no pierda su memoria.
+    `tasa_fn(paso_global)`: si la pasas, la tasa cambia en cada paso."""
     tokens = np.asarray(tokens)
     t = modelo.config["contexto"]
     if len(tokens) <= t + 1:
@@ -224,6 +275,8 @@ def entrenar(modelo, tokens, pasos=1000, lote=16, tasa=3e-4, avisar_cada=100,
         inicios = azar.integers(0, len(tokens) - t - 1, size=lote)
         x = np.stack([tokens[i:i + t] for i in inicios])
         y = np.stack([tokens[i + 1:i + t + 1] for i in inicios])
+        if tasa_fn is not None:
+            optim.tasa = tasa_fn(paso_inicial + paso)
         optim.limpiar()
         perdida = modelo.perdida(x, y)
         perdida.backward()
