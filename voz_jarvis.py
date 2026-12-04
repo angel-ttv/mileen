@@ -21,11 +21,14 @@ Ojo (honesto):
   - Sin GPU, cada respuesta tarda unos segundos. Es normal.
 """
 import os
+import queue
 import threading
 import time
+from collections import OrderedDict
 
 from flask import Flask, jsonify, request
 
+import criar_jarvis
 from criar_jarvis import anotar, repasar, responder
 from gpt import GPT, AdamW
 from tensor import EN_GPU
@@ -35,10 +38,21 @@ CARPETA = os.environ.get("JARVIS_CARPETA", "jarvis")
 APRENDER = os.environ.get("JARVIS_APRENDER", "1") != "0"
 # Contraseña: si la pones, solo entra quien abra  la-dirección/?clave=TU_CLAVE
 CLAVE = os.environ.get("JARVIS_CLAVE", "")
+# Página pública (charla/): escuchar en todas las direcciones y aprender
+# poquito por mensaje para que la CPU no se tarde mucho.
+HOST = os.environ.get("JARVIS_HOST", "127.0.0.1")
+PASOS = int(os.environ.get("JARVIS_PASOS_CHARLA", "4"))
+criar_jarvis.LOTE = int(os.environ.get("JARVIS_LOTE_CHARLA", criar_jarvis.LOTE))
+MAX_TEXTO = 300          # letras por mensaje
+MAX_PERSONAS = 500       # pláticas abiertas a la vez (las más viejas se cierran)
+ESPERA = 120             # segundos máximos esperando turno
 
 app = Flask(__name__)
-candado = threading.Lock()   # una plática a la vez
-estado = {"historia": "", "cambios": 0}
+candado = threading.Lock()   # Jarvis piensa una cosa a la vez
+estado = {"cambios": 0, "sin_guardar": 0}
+# Cada persona (cada navegador) tiene su propia plática.
+historias = OrderedDict()
+por_aprender = queue.Queue(maxsize=50)
 
 tok = Tokenizador.cargar(os.path.join(CARPETA, "tokenizador.json"))
 RUTA_BEBE = os.path.join(CARPETA, "jarvis_bebe.npz")
@@ -59,6 +73,7 @@ PLATICAS = os.path.join(CARPETA, "platicas", "voz.txt")
 
 
 def guardar():
+    estado["sin_guardar"] = 0
     temporal = RUTA_BEBE.replace(".npz", ".tmp.npz")
     modelo.guardar(temporal)
     os.replace(temporal, RUTA_BEBE)
@@ -90,17 +105,20 @@ PAGINA = """<!DOCTYPE html>
 <form id="f"><input id="t" placeholder="…o escríbele aquí"><button class="b">Enviar</button>
 <button class="b" type="button" id="nuevo" style="background:#30363d">Nueva plática</button></form>
 <div id="chat"></div>
+<p style="color:#8b98a9;font-size:12px;max-width:92vw;text-align:center">Jarvis es una IA hecha desde cero y todavía está aprendiendo: puede decir cosas sin sentido. Aprende de lo que le dices, así que no compartas datos personales.</p>
 <script>
+let quien=null;try{quien=localStorage.getItem('jarvis_quien');}catch(e){}
+if(!quien){quien=Math.random().toString(36).slice(2)+Date.now().toString(36);try{localStorage.setItem('jarvis_quien',quien);}catch(e){}}
 const chat=document.getElementById('chat'),estado=document.getElementById('estado'),mic=document.getElementById('mic');
 function burbuja(txt,quien){const d=document.createElement('div');d.className=quien;d.textContent=txt;chat.prepend(d);}
 function decir(txt){try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(txt);u.lang='es-MX';
   const v=speechSynthesis.getVoices().find(v=>v.lang.startsWith('es'));if(v)u.voice=v;speechSynthesis.speak(u);}catch(e){}}
 async function enviar(txt){if(!txt.trim())return;burbuja(txt,'tu');estado.textContent='Jarvis está pensando…';
-  try{const r=await fetch('/hablar'+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({texto:txt})});
+  try{const r=await fetch('/hablar'+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({texto:txt,quien})});
     const j=await r.json();burbuja(j.respuesta||'…','jarvis');decir(j.respuesta);estado.textContent='Listo';}
-  catch(e){estado.textContent='No pude hablar con Jarvis (¿sigue corriendo voz_jarvis.py?)';}}
+  catch(e){estado.textContent='No pude hablar con Jarvis. Intenta otra vez en un momento.';}}
 document.getElementById('f').onsubmit=e=>{e.preventDefault();const t=document.getElementById('t');enviar(t.value);t.value='';};
-document.getElementById('nuevo').onclick=async()=>{await fetch('/nuevo'+location.search,{method:'POST'});chat.innerHTML='';estado.textContent='Nueva plática';};
+document.getElementById('nuevo').onclick=async()=>{await fetch('/nuevo'+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({quien})});chat.innerHTML='';estado.textContent='Nueva plática';};
 const Rec=window.SpeechRecognition||window.webkitSpeechRecognition;
 if(!Rec){estado.textContent='Este navegador no escucha voz: usa Chrome o Edge (o escríbele).';}
 else{const rec=new Rec();rec.lang='es-MX';rec.interimResults=false;
@@ -123,42 +141,78 @@ def inicio():
     return PAGINA
 
 
+def cerrar(quien):
+    """Anota la plática de una persona y la olvida (ya quedó en el archivo)."""
+    historia = historias.pop(quien, "")
+    if historia:
+        anotar(PLATICAS, historia + "\n")
+
+
+def maestro():
+    """Hilo aparte: Jarvis aprende de las pláticas sin hacer esperar a quien
+    le acaba de hablar."""
+    while True:
+        historia = por_aprender.get()
+        with candado:
+            try:
+                repasar(modelo, tok, optim, historia, PASOS)
+                estado["cambios"] += 1
+                estado["sin_guardar"] += 1
+                if estado["sin_guardar"] >= 10:
+                    guardar()
+            except Exception as e:          # que un error no tumbe la página
+                print("⚠️ No pude aprender de una plática:", e)
+
+
 @app.post("/hablar")
 def hablar():
-    texto = (request.get_json(silent=True) or {}).get("texto", "").strip()
+    datos = request.get_json(silent=True) or {}
+    texto = str(datos.get("texto", "")).strip()[:MAX_TEXTO]
+    quien = str(datos.get("quien", "anonimo"))[:64]
     if not texto:
         return jsonify(respuesta="")
-    with candado:
-        estado["historia"] += f"Tú: {texto}\n"
-        respuesta = responder(modelo, tok, estado["historia"], SALTOS, 0.7)
-        estado["historia"] += f"Jarvis: {respuesta}\n"
-        if APRENDER:
-            repasar(modelo, tok, optim, estado["historia"], 4)
-            estado["cambios"] += 1
-            if estado["cambios"] % 10 == 0:
-                guardar()
+    if not candado.acquire(timeout=ESPERA):
+        return jsonify(respuesta="Estoy platicando con mucha gente. "
+                                 "Intenta en un momento.")
+    try:
+        historia = historias.pop(quien, "") + f"Tú: {texto}\n"
+        respuesta = responder(modelo, tok, historia, SALTOS, 0.7)
+        historia += f"Jarvis: {respuesta}\n"
+        historias[quien] = historia[-6000:]
+        while len(historias) > MAX_PERSONAS:
+            cerrar(next(iter(historias)))
+    finally:
+        candado.release()
+    if APRENDER:
+        try:
+            por_aprender.put_nowait(historia[-6000:])
+        except queue.Full:
+            pass                            # mucha gente: salta esta lección
     return jsonify(respuesta=respuesta)
 
 
 @app.post("/nuevo")
 def nuevo():
+    quien = str((request.get_json(silent=True) or {}).get("quien",
+                                                         "anonimo"))[:64]
     with candado:
-        if estado["historia"]:
-            anotar(PLATICAS, estado["historia"] + "\n")
-        estado["historia"] = ""
-        if APRENDER:
+        cerrar(quien)
+        if APRENDER and estado["sin_guardar"]:
             guardar()
     return jsonify(ok=True)
 
 
 if __name__ == "__main__":
-    print("🎙️ Abre en Chrome: http://localhost:5000")
+    if APRENDER:
+        threading.Thread(target=maestro, daemon=True).start()
+    print(f"🎙️ Abre en Chrome: http://localhost:{os.environ.get('PORT', 5000)}")
     try:
-        app.run(host="127.0.0.1", port=int(os.environ.get("PORT", 5000)))
+        app.run(host=HOST, port=int(os.environ.get("PORT", 5000)),
+                threaded=True)
     finally:
         with candado:
-            if estado["historia"]:
-                anotar(PLATICAS, estado["historia"] + "\n")
+            for q in list(historias):
+                cerrar(q)
             if APRENDER:
                 guardar()
                 print(f"💾 Jarvis guardado en {RUTA_BEBE}")
