@@ -33,7 +33,7 @@ import urllib.request
 import numpy as np
 
 from gpt import GPT, AdamW, entrenar, evaluar, tasa_coseno
-from tensor import EN_GPU
+from tensor import EN_GPU, MEDIA, xp
 from tokenizador import Tokenizador
 
 # --------------------------------------------------------------- ajustes
@@ -263,6 +263,14 @@ def main():
                  tasa_fn=tasa_fn, paso_inicial=hechos_ronda,
                  acumular=ACUMULAR)
         hechos = hechos_ronda + bloque
+        # Mileen 2.0: si algo salió mal (números NaN o infinitos), NO se
+        # guarda: así nunca se echa a perder el Jarvis bueno que ya tienes.
+        if not all(bool(xp.isfinite(p.datos).all())
+                   for p in modelo.parametros()):
+            print("🛑 Jarvis se descompuso en esta ronda (números inválidos).")
+            print("   NO lo guardé: tu Jarvis de la ronda anterior está a salvo.")
+            print("   Si usabas MILEEN_MEDIA=1, quítalo y vuelve a correr.")
+            raise SystemExit(1)
         guardar_seguro(modelo, ruta_modelo, ruta_progreso, hechos)
         temporal = ruta_optim.replace(".npz", ".tmp.npz")
         optim.guardar(temporal)

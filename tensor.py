@@ -30,6 +30,31 @@ def _elegir_calculadora():
 xp, EN_GPU = _elegir_calculadora()
 TIPO = xp.float32
 
+# Mileen 2.0: "media precisión" (fp16) en las multiplicaciones de matrices.
+# Las GPUs (T4, L4, A100) multiplican en fp16 muchísimo más rápido que en
+# fp32. Los pesos y todo lo demás se quedan en fp32; solo la multiplicación
+# va en fp16. Se prende con  MILEEN_MEDIA=1  (apagado por defecto).
+MEDIA = os.getenv("MILEEN_MEDIA", "0") == "1"
+_F16 = xp.float16
+
+
+def _escala(z):
+    """Potencia de 2 que deja el número más grande de z en ~1. Así nada se
+    desborda en fp16 (máximo 65,504) y los números chiquitos no se pierden.
+    Potencia de 2 = multiplicar y dividir es exacto, no mete error.
+    Se calcula en la GPU (sin esperar a la CPU) para no frenarla."""
+    m = xp.maximum(xp.abs(z).max(), TIPO(1e-30))
+    return xp.exp2(xp.clip(-xp.ceil(xp.log2(m)), -24, 24)).astype(TIPO)
+
+
+def _mm(a, b):
+    """a @ b. Con MILEEN_MEDIA=1 la hace en fp16 y regresa fp32."""
+    if not MEDIA:
+        return a @ b
+    sa, sb = _escala(a), _escala(b)
+    r = (a * sa).astype(_F16) @ (b * sb).astype(_F16)
+    return r.astype(TIPO) / (sa * sb)
+
 
 def a_cpu(arreglo):
     """Regresa un arreglo de NumPy aunque venga de la GPU."""
@@ -240,15 +265,15 @@ def lineal(x, w, b):
     que es lo que mejor hace una GPU."""
     forma = x.forma
     x2 = x.datos.reshape(-1, forma[-1])
-    sal = x2 @ w.datos
+    sal = _mm(x2, w.datos)
     sal += b.datos
     sal = Tensor(sal.reshape(*forma[:-1], -1), (x, w, b))
 
     def atras(g):
         g2 = g.reshape(-1, g.shape[-1])
         if x.requiere_grad:
-            x._sumar_grad((g2 @ w.datos.T).reshape(forma))
-        w._sumar_grad(x2.T @ g2)
+            x._sumar_grad(_mm(g2, w.datos.T).reshape(forma))
+        w._sumar_grad(_mm(x2.T, g2))
         b._sumar_grad(g2.sum(axis=0))
     sal._atras = atras
     return sal
@@ -266,23 +291,23 @@ def atencion_causal(q, k, v, mascara):
     softmax, Σ dp·p, es igual a g · salida, que es muchísimo más chica."""
     escala = TIPO(1.0 / np.sqrt(q.forma[-1]))
     t = q.forma[-2]
-    p = q.datos @ xp.swapaxes(k.datos, -1, -2)
+    p = _mm(q.datos, xp.swapaxes(k.datos, -1, -2))
     p *= escala
     p += mascara[:t, :t]
     p -= p.max(axis=-1, keepdims=True)
     xp.exp(p, out=p)
     p /= p.sum(axis=-1, keepdims=True)
-    salida = p @ v.datos
+    salida = _mm(p, v.datos)
     sal = Tensor(salida, (q, k, v))
 
     def atras(g):
-        v._sumar_grad(xp.swapaxes(p, -1, -2) @ g)
-        dp = g @ xp.swapaxes(v.datos, -1, -2)
+        v._sumar_grad(_mm(xp.swapaxes(p, -1, -2), g))
+        dp = _mm(g, xp.swapaxes(v.datos, -1, -2))
         dp -= (g * salida).sum(axis=-1, keepdims=True)
         dp *= p
         dp *= escala
-        q._sumar_grad(dp @ k.datos)
-        k._sumar_grad(xp.swapaxes(dp, -1, -2) @ q.datos)
+        q._sumar_grad(_mm(dp, k.datos))
+        k._sumar_grad(_mm(xp.swapaxes(dp, -1, -2), q.datos))
     sal._atras = atras
     sal.probabilidades = p
     return sal
