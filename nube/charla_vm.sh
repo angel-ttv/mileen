@@ -49,7 +49,7 @@ gcloud compute instances create jarvis-charla \
   --boot-disk-size=20GB \
   --address="$IP" \
   --tags=jarvis-charla \
-  --scopes=storage-rw \
+  --scopes=storage-rw,compute-rw \
   --metadata=cubeta="$CUBETA",dominio="$DOMINIO" \
   --metadata-from-file=startup-script=charla_inicio.sh
 

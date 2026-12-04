@@ -114,6 +114,31 @@ systemctl enable --now jarvis-charla >> "$LOG" 2>&1
 systemctl restart jarvis-charla >> "$LOG" 2>&1
 echo "=== Jarvis contesta en https://$DOMINIO ===" >> "$LOG"
 
+# 4b) Vigilante: cada 10 minutos revisa que la máquina de la GPU (jarvis)
+#     siga entrenando y, si Google la apagó, la vuelve a prender.
+#     Necesita permiso de Compute en esta máquina (scope compute-rw).
+cat > /etc/systemd/system/jarvis-vigilante.service <<EOF
+[Unit]
+Description=Vigilante de la maquina de entrenamiento de Jarvis
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash $CASA/mileen/nube/vigilante.sh
+EOF
+cat > /etc/systemd/system/jarvis-vigilante.timer <<EOF
+[Unit]
+Description=Revisar a Jarvis cada 10 minutos
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target
+EOF
+systemctl daemon-reload
+systemctl enable --now jarvis-vigilante.timer >> "$LOG" 2>&1
+
 # 5) Respaldo cada 10 minutos de lo que aprendió (y el log, para verlo
 #    sin entrar:  gcloud storage cat gs://CUBETA/charla.log | tail -n 30).
 while true; do
