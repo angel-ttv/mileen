@@ -41,8 +41,17 @@ nvidia-smi >> "$LOG" 2>&1
 
 # 2) Mileen (ya se bajó arriba) y lo que necesita.
 command -v g++ > /dev/null || apt-get install -y -q g++ >> "$LOG" 2>&1
-pip install -q numpy cupy-cuda12x datasets >> "$LOG" 2>&1 \
-  || pip install -q --break-system-packages numpy cupy-cuda12x datasets >> "$LOG" 2>&1
+# Python propio de Jarvis (un "venv"): Ubuntu nuevo no trae "python" ni deja
+# instalar paquetes en el del sistema. Se crea una vez y se reusa.
+if [ ! -x "$CASA/venv/bin/python" ]; then
+  apt-get update -q >> "$LOG" 2>&1
+  apt-get install -y -q python3-venv python3-pip >> "$LOG" 2>&1
+  python3 -m venv "$CASA/venv" >> "$LOG" 2>&1
+fi
+PY="$CASA/venv/bin/python"
+"$PY" -m pip install -q --upgrade pip >> "$LOG" 2>&1
+"$PY" -m pip install -q numpy cupy-cuda12x datasets >> "$LOG" 2>&1
+"$PY" -c "import cupy; print('CuPy ve', cupy.cuda.runtime.getDeviceCount(), 'GPU')" >> "$LOG" 2>&1
 
 # 3) Cerebro desde la cubeta.
 gcloud storage rsync -r "gs://$CUBETA/jarvis" "$CEREBRO" >> "$LOG" 2>&1
@@ -67,7 +76,7 @@ export JARVIS_CARPETA=$CEREBRO
 # ¿Pediste agrandar el tokenizador? (gs://CUBETA/jarvis/CAMBIAR_TOKENIZADOR)
 if [ -f "$CEREBRO/CAMBIAR_TOKENIZADOR" ]; then
   echo "=== 🔤 Agrandando el tokenizador: $(date) ===" >> "$LOG"
-  ( cd "$CASA/mileen" && python cambiar_tokenizador.py --tamano "${JARVIS_TAMANO_VOCAB:-16000}" ) >> "$LOG" 2>&1
+  ( cd "$CASA/mileen" && "$PY" cambiar_tokenizador.py --tamano "${JARVIS_TAMANO_VOCAB:-16000}" ) >> "$LOG" 2>&1
   rm -f "$CEREBRO/CAMBIAR_TOKENIZADOR"
   gcloud storage rm "gs://$CUBETA/jarvis/CAMBIAR_TOKENIZADOR" >> "$LOG" 2>&1
   gcloud storage rsync -r "$CEREBRO" "gs://$CUBETA/jarvis" >> "$LOG" 2>&1
@@ -85,8 +94,8 @@ export MILEEN_MEDIA=1         # fp16: más rápido
 cd "$CASA/mileen"
 while true; do
   # Lector automático: si ya releyó mucho su texto, baja texto nuevo.
-  python lector_automatico.py >> "$LOG" 2>&1 || true
-  if ! python entrenar_jarvis.py >> "$LOG" 2>&1; then
+  "$PY" lector_automatico.py >> "$LOG" 2>&1 || true
+  if ! "$PY" entrenar_jarvis.py >> "$LOG" 2>&1; then
     # Algo tronó: sube lo último bueno y APAGA la máquina para que no
     # siga cobrando sin hacer nada.
     echo "=== 🛑 Se detuvo por un error: $(date). Apago la máquina. ===" >> "$LOG"
