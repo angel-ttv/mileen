@@ -70,25 +70,31 @@ def liberar():
         xp.get_default_memory_pool().free_all_blocks()
 
 
-def un_paso(modelo, optim, lote, azar):
+def un_paso(modelo, optim, lote, azar, acumular=1):
     t = modelo.config["contexto"]
     v = modelo.config["vocabulario"]
-    x = azar.integers(0, v, size=(lote, t))
-    y = azar.integers(0, v, size=(lote, t))
     optim.limpiar()
-    perdida = modelo.perdida(x, y)
-    perdida.backward()
+    total = 0.0
+    for _ in range(acumular):
+        x = azar.integers(0, v, size=(lote, t))
+        y = azar.integers(0, v, size=(lote, t))
+        perdida = modelo.perdida(x, y)
+        if acumular == 1:
+            perdida.backward()
+        else:
+            (perdida * (1.0 / acumular)).backward()
+        total = total + perdida.datos
     optim.paso()               # aquí la GPU termina sus cuentas (espera)
-    return float(a_cpu(perdida.datos))
+    return float(a_cpu(total)) / acumular
 
 
-def lote_que_cabe(modelo, optim, azar, maximo=64):
+def lote_que_cabe(modelo, optim, azar, maximo=64, acumular=1):
     """Prueba lotes de grande a chico hasta que uno quepa en la memoria."""
     lote = maximo
     while lote >= 1:
         try:
-            un_paso(modelo, optim, lote, azar)
-            un_paso(modelo, optim, lote, azar)   # el 2o confirma que cabe
+            un_paso(modelo, optim, lote, azar, acumular)
+            un_paso(modelo, optim, lote, azar, acumular)   # el 2o confirma que cabe
             return lote
         except Exception as e:  # noqa: BLE001 - "OutOfMemory" de CuPy
             sin_memoria = (isinstance(e, MemoryError)
@@ -119,6 +125,8 @@ def main():
                    help="cuánto tiempo medir (más = más exacto)")
     p.add_argument("--lote", type=int, default=None,
                    help="fijar el lote en vez de buscar el más grande")
+    p.add_argument("--acumular", type=int, default=1,
+                   help="microlotes por actualización de pesos (como JARVIS_ACUMULAR)")
     p.add_argument("--generar", type=int, metavar="TOKENS",
                    help="medir generación en vez de entrenamiento")
     p.add_argument("--prompt", type=int, default=16, metavar="TOKENS",
@@ -126,6 +134,9 @@ def main():
     a = p.parse_args()
     if a.generar is not None and (a.generar < 1 or a.prompt < 1):
         p.error("--generar y --prompt deben ser positivos")
+    acumular = a.acumular
+    if acumular < 1:
+        p.error("--acumular debe ser positivo")
 
     carpeta = os.environ.get("JARVIS_CARPETA", "jarvis")
     config = forma_actual(carpeta) if a.forma == "actual" else FORMAS[a.forma]
@@ -158,19 +169,20 @@ def main():
     azar = np.random.default_rng(0)
     if a.lote:
         lote = a.lote
-        un_paso(modelo, optim, lote, azar)
+        un_paso(modelo, optim, lote, azar, acumular)
     else:
         print("🔍 Buscando el lote más grande que cabe...")
-        lote = lote_que_cabe(modelo, optim, azar)
-    print(f"   lote {lote} ({lote * t:,} tokens por paso)")
+        lote = lote_que_cabe(modelo, optim, azar, acumular=acumular)
+    tokens_paso = lote * t * acumular
+    print(f"   lote {lote} × {acumular} ({tokens_paso:,} tokens por paso)")
 
     print(f"⏱️  Midiendo {a.segundos:.0f} segundos...")
     pasos, inicio = 0, time.time()
     while time.time() - inicio < a.segundos or pasos < 3:
-        un_paso(modelo, optim, lote, azar)
+        un_paso(modelo, optim, lote, azar, acumular)
         pasos += 1
     duracion = time.time() - inicio
-    por_segundo = pasos * lote * t / duracion
+    por_segundo = pasos * tokens_paso / duracion
     print(f"   {pasos} pasos en {duracion:.0f} s · "
           f"{duracion / pasos:.2f} s por paso")
 
