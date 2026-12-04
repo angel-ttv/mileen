@@ -52,6 +52,17 @@ PY="$CASA/venv/bin/python"
 "$PY" -m pip install -q --upgrade pip >> "$LOG" 2>&1
 "$PY" -m pip install -q numpy cupy-cuda12x datasets >> "$LOG" 2>&1
 "$PY" -c "import cupy; print('CuPy ve', cupy.cuda.runtime.getDeviceCount(), 'GPU')" >> "$LOG" 2>&1
+# PyTorch: desde dic 2026 Jarvis entrena con PyTorch (jarvis_pt/), mucho más
+# rápido. Mileen se sigue usando para enseñarle a platicar y en la página.
+# Para volver a Mileen: ponle a la máquina el metadata  motor=mileen
+#   gcloud compute instances add-metadata jarvis --zone=ZONA --metadata=motor=mileen
+MOTOR=$(curl -sf -H "Metadata-Flavor: Google" \
+  http://metadata.google.internal/computeMetadata/v1/instance/attributes/motor)
+MOTOR=${MOTOR:-pytorch}
+if [ "$MOTOR" = "pytorch" ]; then
+  "$PY" -m pip install -q torch >> "$LOG" 2>&1
+  "$PY" -c "import torch; print('PyTorch', torch.__version__, 've GPU:', torch.cuda.is_available())" >> "$LOG" 2>&1
+fi
 
 # 3) Cerebro desde la cubeta.
 gcloud storage rsync -r "gs://$CUBETA/jarvis" "$CEREBRO" >> "$LOG" 2>&1
@@ -125,7 +136,20 @@ while true; do
   ensenar_a_platicar
   # Lector automático: si ya releyó mucho su texto, baja texto nuevo.
   "$PY" lector_automatico.py >> "$LOG" 2>&1 || true
-  if ! "$PY" entrenar_jarvis.py >> "$LOG" 2>&1; then
+  if [ "$MOTOR" = "pytorch" ]; then
+    ENTRENADOR=jarvis_pt/entrenar.py
+  else
+    ENTRENADOR=entrenar_jarvis.py
+  fi
+  if "$PY" "$ENTRENADOR" >> "$LOG" 2>&1; then
+    :   # vuelta bien hecha
+  elif [ "$MOTOR" = "pytorch" ]; then
+    # PyTorch falló: en vez de apagar, sigue con Mileen (que ya funcionaba).
+    echo "=== ⚠️ PyTorch falló: $(date). Sigo con Mileen. ===" >> "$LOG"
+    gcloud storage cp "$LOG" "gs://$CUBETA/error_pytorch.log" > /dev/null 2>&1
+    MOTOR=mileen
+    continue
+  else
     # Algo tronó: sube lo último bueno y APAGA la máquina para que no
     # siga cobrando sin hacer nada.
     echo "=== 🛑 Se detuvo por un error: $(date). Apago la máquina. ===" >> "$LOG"
