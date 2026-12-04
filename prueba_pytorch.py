@@ -14,13 +14,13 @@ except ImportError:
 
 from gpt import GPT
 from jarvis_pt.modelo import JarvisGPT
-from tensor import a_cpu
+from tensor import a_cpu, xp
 
 rng = np.random.default_rng(1)
 m = GPT(300, contexto=32, d=64, capas=3, cabezas=4, semilla=5)
 for p in m.parametros():   # que normas y sesgos no sean 1 y 0
-    p.datos = p.datos + type(p.datos)(rng.normal(0, 0.05, p.datos.shape)
-                                      .astype(np.float32))
+    p.datos = p.datos + xp.asarray(rng.normal(0, 0.05, p.datos.shape),
+                                   dtype=np.float32)
 carpeta = tempfile.mkdtemp()
 ruta = os.path.join(carpeta, "m.npz")
 m.guardar(ruta)
