@@ -110,8 +110,10 @@ def responder(modelo, tok, historia, temperatura=0.7):
     return tok.decodificar(ids[len(inicio):]).strip()
 
 
-def main():
-    print("Calculadora:", "GPU (CuPy) 🚀" if EN_GPU else "CPU (NumPy)")
+def ajustar(cargar, guardar, crear_optimizador, entrenar_ronda, pasos, lote):
+    """Comparte los datos, los checkpoints y las muestras entre calculadoras."""
+    if pasos < 0 or lote < 1:
+        raise ValueError("JARVIS_PASOS_PLATICA debe ser >= 0 y JARVIS_LOTE >= 1.")
     tok = Tokenizador.cargar(os.path.join(CARPETA, "tokenizador.json"))
     ruta_base = os.path.join(CARPETA, "jarvis_v0.npz")
     ruta = os.path.join(CARPETA, "jarvis_platica.npz")
@@ -119,7 +121,7 @@ def main():
 
     hechos_antes = 0
     if os.path.exists(ruta):
-        modelo = GPT.cargar(ruta)
+        modelo = cargar(ruta)
         if modelo.config["vocabulario"] != len(tok.vocabulario):
             # Es de antes de cambiar el tokenizador: se respalda y se empieza
             # otra vez desde el Jarvis grande (que ya usa el tokenizador nuevo).
@@ -131,11 +133,12 @@ def main():
                   "lo respaldé y empiezo desde Jarvis v0.")
     if os.path.exists(ruta):
         if os.path.exists(ruta_progreso):
-            hechos_antes = json.load(open(ruta_progreso))["pasos_hechos"]
+            with open(ruta_progreso, encoding="utf-8") as f:
+                hechos_antes = json.load(f)["pasos_hechos"]
         print(f"🗣️ Jarvis platicador encontrado: sigue desde el paso "
               f"{hechos_antes:,}")
     else:
-        modelo = GPT.cargar(ruta_base)
+        modelo = cargar(ruta_base)
         print("📖→🗣️ Partiendo de Jarvis v0 (el que sabe leer)")
 
     platicas = leer_platicas()
@@ -149,20 +152,22 @@ def main():
     print(f"Mezcla: {len(libro):,} tokens de libro + pláticas ×{veces} "
           f"(de las pláticas solo cuentan las respuestas de Jarvis)\n")
 
-    optim = AdamW(modelo.parametros(), tasa=TASA)
-    bloque = max(PASOS // 3, 1)
+    optim = crear_optimizador(modelo, TASA)
+    bloque = max(pasos // 3, 1)
     t0 = time.time()
-    for ronda in range(PASOS // bloque):
-        entrenar(modelo, tokens, pasos=bloque, lote=LOTE, tasa=TASA,
-                 avisar_cada=max(bloque // 2, 1),
-                 semilla=10_000 + hechos_antes + ronda, optim=optim,
-                 pesos=pesos)
-        hechos = hechos_antes + (ronda + 1) * bloque
+    for ronda, inicio in enumerate(range(0, pasos, bloque)):
+        en_ronda = min(bloque, pasos - inicio)
+        entrenar_ronda(modelo, tokens, pasos=en_ronda, lote=lote, tasa=TASA,
+                       avisar_cada=max(en_ronda // 2, 1),
+                       semilla=10_000 + hechos_antes + ronda, optim=optim,
+                       pesos=pesos)
+        hechos = hechos_antes + inicio + en_ronda
         temporal = ruta.replace(".npz", ".tmp.npz")
-        modelo.guardar(temporal)
+        guardar(modelo, temporal)
         os.replace(temporal, ruta)
-        with open(ruta_progreso, "w") as f:
+        with open(ruta_progreso + ".tmp", "w", encoding="utf-8") as f:
             json.dump({"pasos_hechos": hechos}, f)
+        os.replace(ruta_progreso + ".tmp", ruta_progreso)
         print(f"--- {hechos:,} pasos · {time.time() - t0:.0f} s · "
               "💾 guardado · así contesta ahora:")
         for pregunta in PRUEBAS:
@@ -171,6 +176,13 @@ def main():
         print()
 
     print("✅ Listo. Para platicar:  !python hablar_jarvis.py")
+
+
+def main():
+    print("Calculadora:", "GPU (CuPy) 🚀" if EN_GPU else "CPU (NumPy)")
+    ajustar(GPT.cargar, GPT.guardar,
+            lambda modelo, tasa: AdamW(modelo.parametros(), tasa=tasa),
+            entrenar, PASOS, LOTE)
 
 
 if __name__ == "__main__":

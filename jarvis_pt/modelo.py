@@ -108,7 +108,7 @@ class JarvisGPT(nn.Module):
     # ------------------------------------------------ escribir
     @torch.no_grad()
     def generar(self, inicio, cuantos=40, temperatura=0.8, top_k=40,
-                semilla=None):
+                semilla=None, parar_en=None):
         dispositivo = self.cabeza.weight.device
         gen = torch.Generator(device="cpu")
         if semilla is not None:
@@ -122,5 +122,8 @@ class JarvisGPT(nn.Module):
                 corte = torch.topk(calif, min(top_k, calif.numel())).values[-1]
                 calif[calif < corte] = -math.inf
             p = torch.softmax(calif, dim=-1)
-            tokens.append(int(torch.multinomial(p, 1, generator=gen)))
+            siguiente = int(torch.multinomial(p, 1, generator=gen))
+            tokens.append(siguiente)
+            if parar_en is not None and siguiente in parar_en:
+                break
         return tokens

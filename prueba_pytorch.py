@@ -34,6 +34,14 @@ np.testing.assert_allclose(a_cpu(m(ids).datos), calif.numpy(), atol=1e-4)
 np.testing.assert_allclose(float(a_cpu(m.perdida(ids, y).datos)),
                            float(perdida), rtol=1e-5)
 
+# Compara respuestas enmascaradas, pesos parciales y lotes sin respuestas.
+mascara = (rng.random(y.shape) > 0.5).astype(np.float32)
+for pesos in (mascara, mascara * 0.01, np.zeros_like(mascara)):
+    with torch.no_grad():
+        _, ponderada = t(torch.tensor(ids), torch.tensor(y), torch.from_numpy(pesos))
+    esperada = float(a_cpu(m.perdida(ids, y, pesos).datos))
+    np.testing.assert_allclose(float(ponderada), esperada, rtol=1e-5, atol=1e-6)
+
 ruta2 = os.path.join(carpeta, "m2.npz")
 t.guardar_npz(ruta2)
 m2 = GPT.cargar(ruta2)

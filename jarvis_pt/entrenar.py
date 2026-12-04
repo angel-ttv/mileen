@@ -76,14 +76,14 @@ def evaluar(modelo, tokens, lotes=20, lote=32, semilla=123):
     return total / lotes
 
 
-def crear_optimizador(modelo):
+def crear_optimizador(modelo, tasa=None):
     """AdamW como el de Mileen: decaimiento solo a matrices (2D o más)."""
     con = [p for p in modelo.parameters() if p.dim() >= 2]
     sin = [p for p in modelo.parameters() if p.dim() < 2]
     extra = {"fused": True} if GPU else {}
     return torch.optim.AdamW([{"params": con, "weight_decay": 0.1},
                               {"params": sin, "weight_decay": 0.0}],
-                             lr=TASA, betas=(0.9, 0.95), eps=1e-8, **extra)
+                             lr=TASA if tasa is None else tasa, betas=(0.9, 0.95), eps=1e-8, **extra)
 
 
 def optimizador_desde_mileen(modelo, optim, ruta):

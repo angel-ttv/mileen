@@ -119,7 +119,12 @@ ensenar_a_platicar() {
   gcloud storage cp "gs://$CUBETA/charla/mis_textos/voz.txt" \
     "$CEREBRO/platicas/pagina.txt" >> "$LOG" 2>&1 || true
   "$PY" bajar_platicas.py >> "$LOG" 2>&1
-  if JARVIS_PASOS_PLATICA=${JARVIS_PASOS_PLATICA:-3000} "$PY" ajustar_jarvis.py >> "$LOG" 2>&1; then
+  AJUSTADOR=ajustar_jarvis.py
+  [ "$MOTOR" = "pytorch" ] && AJUSTADOR=jarvis_pt/ajustar.py
+  if JARVIS_PASOS_PLATICA=${JARVIS_PASOS_PLATICA:-3000} "$PY" "$AJUSTADOR" >> "$LOG" 2>&1 \
+     || { [ "$AJUSTADOR" != ajustar_jarvis.py ] \
+          && echo "=== ⚠️ PyTorch no pudo enseñarle a platicar; pruebo con Mileen ===" >> "$LOG" \
+          && JARVIS_PASOS_PLATICA=${JARVIS_PASOS_PLATICA:-3000} "$PY" ajustar_jarvis.py >> "$LOG" 2>&1; }; then
     rm -f "$CEREBRO/ENSENAR_A_PLATICAR"
     gcloud storage rm "gs://$CUBETA/jarvis/ENSENAR_A_PLATICAR" >> "$LOG" 2>&1
     gcloud storage rsync -r "$CEREBRO" "gs://$CUBETA/jarvis" >> "$LOG" 2>&1
