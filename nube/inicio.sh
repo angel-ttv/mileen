@@ -94,6 +94,7 @@ else
 fi
 echo "GPU con ${MEM} MiB → lote $JARVIS_LOTE × $JARVIS_ACUMULAR" >> "$LOG"
 export MILEEN_MEDIA=1         # fp16: más rápido
+export PYTHONUNBUFFERED=1     # que el log se escriba al momento
 cd "$CASA/mileen"
 
 # ¿Pediste enseñarle a platicar? (gs://CUBETA/jarvis/ENSENAR_A_PLATICAR)
