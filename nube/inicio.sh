@@ -103,6 +103,7 @@ cd "$CASA/mileen"
 ensenar_a_platicar() {
   gcloud storage ls "gs://$CUBETA/jarvis/ENSENAR_A_PLATICAR" > /dev/null 2>&1 || return 0
   echo "=== 🗣️ Enseñando a platicar: $(date) ===" >> "$LOG"
+  git -C "$CASA/mileen" pull -q >> "$LOG" 2>&1   # usar las pláticas más nuevas
   mkdir -p "$CEREBRO/platicas"
   gcloud storage cp "gs://$CUBETA/charla/mis_textos/voz.txt" \
     "$CEREBRO/platicas/pagina.txt" >> "$LOG" 2>&1 || true
