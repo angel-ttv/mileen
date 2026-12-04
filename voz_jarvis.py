@@ -42,6 +42,9 @@ CLAVE = os.environ.get("JARVIS_CLAVE", "")
 # poquito por mensaje para que la CPU no se tarde mucho.
 HOST = os.environ.get("JARVIS_HOST", "127.0.0.1")
 PASOS = int(os.environ.get("JARVIS_PASOS_CHARLA", "4"))
+# 👍 y ✏️ repasan más que una plática normal (como /bien y /asi).
+PASOS_PREMIO = int(os.environ.get("JARVIS_PASOS_PREMIO",
+                                  criar_jarvis.PASOS_PREMIO))
 criar_jarvis.LOTE = int(os.environ.get("JARVIS_LOTE_CHARLA", criar_jarvis.LOTE))
 MAX_TEXTO = 300          # letras por mensaje
 MAX_PERSONAS = 500       # pláticas abiertas a la vez (las más viejas se cierran)
@@ -76,6 +79,8 @@ else:
 optim = AdamW(modelo.parametros(), tasa=2e-5)
 SALTOS = {i for i, p in enumerate(tok.vocabulario) if "\n" in p}
 PLATICAS = os.path.join(CARPETA, "platicas", "voz.txt")
+# Lo premiado y corregido también le llega al Jarvis grande al entrenar.
+MIS_TEXTOS = os.path.join(CARPETA, "mis_textos", "voz.txt")
 
 
 def guardar():
@@ -104,6 +109,9 @@ PAGINA = """<!DOCTYPE html>
   .jarvis{align-self:flex-start;background:#161b22;border:1px solid #30363d}
   form{display:flex;gap:8px;width:min(640px,92vw);margin-bottom:12px}
   input{flex:1;padding:10px;border-radius:10px;border:1px solid #30363d;background:#0d1117;color:#e6edf3}
+  .botones{display:flex;gap:6px;margin-top:6px}
+  .botones button{border:1px solid #30363d;background:#0d1117;color:#e6edf3;
+       border-radius:8px;padding:4px 10px;cursor:pointer;font-size:14px}
   button.b{padding:10px 14px;border-radius:10px;border:none;background:#238636;color:#fff;cursor:pointer}
 </style></head><body>
 <h1>JARVIS</h1><div id="estado">Aprieta el micrófono y háblale</div>
@@ -116,7 +124,18 @@ PAGINA = """<!DOCTYPE html>
 let quien=null;try{quien=localStorage.getItem('jarvis_quien');}catch(e){}
 if(!quien){quien=Math.random().toString(36).slice(2)+Date.now().toString(36);try{localStorage.setItem('jarvis_quien',quien);}catch(e){}}
 const chat=document.getElementById('chat'),estado=document.getElementById('estado'),mic=document.getElementById('mic');
-function burbuja(txt,quien){const d=document.createElement('div');d.className=quien;d.textContent=txt;chat.prepend(d);}
+function burbuja(txt,quien){const d=document.createElement('div');d.className=quien;d.textContent=txt;
+  if(quien==='jarvis'&&txt&&txt!=='…'){document.querySelectorAll('.botones').forEach(b=>b.remove());
+    const b=document.createElement('div');b.className='botones';
+    const bien=document.createElement('button');bien.textContent='👍 Bien';
+    const asi=document.createElement('button');asi.textContent='✏️ Corregir';
+    bien.onclick=async()=>{b.remove();estado.textContent='⭐ ¡Premiado! Va a repetir más eso.';
+      await fetch('/premiar'+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({quien})});};
+    asi.onclick=async()=>{const c=prompt('¿Qué debió contestar Jarvis?');if(!c||!c.trim())return;b.remove();
+      d.textContent=c.trim();estado.textContent='✏️ Corregido: va a aprender la respuesta buena.';
+      await fetch('/corregir'+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({quien,texto:c})});};
+    b.append(bien,asi);d.append(b);}
+  chat.prepend(d);}
 function decir(txt){try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(txt);u.lang='es-MX';
   const v=speechSynthesis.getVoices().find(v=>v.lang.startsWith('es'));if(v)u.voice=v;speechSynthesis.speak(u);}catch(e){}}
 async function enviar(txt){if(!txt.trim())return;burbuja(txt,'tu');estado.textContent='Jarvis está pensando…';
@@ -158,10 +177,10 @@ def maestro():
     """Hilo aparte: Jarvis aprende de las pláticas sin hacer esperar a quien
     le acaba de hablar."""
     while True:
-        historia = por_aprender.get()
+        historia, pasos = por_aprender.get()
         with candado:
             try:
-                repasar(modelo, tok, optim, historia, PASOS)
+                repasar(modelo, tok, optim, historia, pasos)
                 estado["cambios"] += 1
                 estado["sin_guardar"] += 1
                 if estado["sin_guardar"] >= 10:
@@ -191,10 +210,60 @@ def hablar():
         candado.release()
     if APRENDER:
         try:
-            por_aprender.put_nowait(historia[-6000:])
+            por_aprender.put_nowait((historia[-6000:], PASOS))
         except queue.Full:
             pass                            # mucha gente: salta esta lección
     return jsonify(respuesta=respuesta)
+
+
+def ultima_vuelta(quien):
+    """La última pregunta y respuesta de esa persona: (antes, pregunta, respuesta)."""
+    historia = historias.get(quien, "")
+    corte = historia.rfind("Jarvis: ")
+    if corte < 0:
+        return None
+    antes = historia[:corte]
+    inicio = antes.rfind("Tú: ")
+    if inicio < 0:
+        return None
+    return antes[:inicio], antes[inicio:].rstrip("\n"), historia[corte:].rstrip("\n")
+
+
+def lección(texto):
+    anotar(MIS_TEXTOS, texto + "\n\n")
+    if APRENDER:
+        try:
+            por_aprender.put_nowait((texto, PASOS_PREMIO))
+        except queue.Full:
+            pass
+
+
+@app.post("/premiar")
+def premiar():
+    """👍: repasa más la última respuesta para que la repita."""
+    quien = str((request.get_json(silent=True) or {}).get("quien",
+                                                         "anonimo"))[:64]
+    vuelta = ultima_vuelta(quien)
+    if vuelta:
+        lección(f"{vuelta[1]}\n{vuelta[2]}")
+    return jsonify(ok=bool(vuelta))
+
+
+@app.post("/corregir")
+def corregir():
+    """✏️: cambia la respuesta mala por la buena y la aprende."""
+    datos = request.get_json(silent=True) or {}
+    quien = str(datos.get("quien", "anonimo"))[:64]
+    correcta = " ".join(str(datos.get("texto", "")).split())[:MAX_TEXTO]
+    vuelta = ultima_vuelta(quien)
+    if not vuelta or not correcta:
+        return jsonify(ok=False)
+    antes, pregunta, _ = vuelta
+    buena = f"{pregunta}\nJarvis: {correcta}"
+    with candado:
+        historias[quien] = antes + buena + "\n"
+    lección(buena)
+    return jsonify(ok=True)
 
 
 @app.post("/nuevo")

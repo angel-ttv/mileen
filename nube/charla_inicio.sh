@@ -98,6 +98,7 @@ Environment=PORT=5000
 Environment=JARVIS_APRENDER=1
 Environment=JARVIS_PASOS_CHARLA=1
 Environment=JARVIS_LOTE_CHARLA=1
+Environment=JARVIS_PASOS_PREMIO=3
 Environment=PYTHONUNBUFFERED=1
 ExecStart=$PY voz_jarvis.py
 Restart=always
