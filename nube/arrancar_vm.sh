@@ -15,7 +15,7 @@ set -e
 cd "$(dirname "$0")"
 
 PROYECTO=$(gcloud config get-value project 2>/dev/null)
-ZONA=${ZONA:-us-central1-a}
+ZONAS=${ZONAS:-"us-central1-a us-central1-b us-central1-c us-central1-f"}
 GPU=${GPU:-l4}
 CUBETA=${CUBETA:-jarvis-cerebro-$PROYECTO}
 
@@ -35,22 +35,43 @@ echo "Proyecto: $PROYECTO | GPU: $GPU ($TIPO) | Imagen: $IMAGEN | Cubeta: $CUBET
 gcloud storage buckets create "gs://$CUBETA" --location=us-central1 2>/dev/null \
   || echo "La cubeta ya existía, sigo."
 
-# 2) La máquina.
-gcloud compute instances create jarvis \
-  --zone="$ZONA" \
-  --machine-type="$TIPO" \
-  --provisioning-model=SPOT \
-  --instance-termination-action=STOP \
-  --maintenance-policy=TERMINATE \
-  --image-project=deeplearning-platform-release \
-  --image-family="$IMAGEN" \
-  --boot-disk-size=200GB \
-  --scopes=storage-rw \
-  --metadata=install-nvidia-driver=True,cubeta="$CUBETA" \
-  --metadata-from-file=startup-script=inicio.sh
+# 2) La máquina. Si en una zona no hay GPU libre ("stockout"), prueba la
+#    siguiente zona de la misma región (tu permiso de GPU es de us-central1).
+ZONA=""
+for Z in $ZONAS; do
+  echo "Probando zona $Z..."
+  if gcloud compute instances create jarvis \
+    --zone="$Z" \
+    --machine-type="$TIPO" \
+    --provisioning-model=SPOT \
+    --instance-termination-action=STOP \
+    --maintenance-policy=TERMINATE \
+    --image-project=deeplearning-platform-release \
+    --image-family="$IMAGEN" \
+    --boot-disk-size=200GB \
+    --scopes=storage-rw \
+    --metadata=install-nvidia-driver=True,cubeta="$CUBETA" \
+    --metadata-from-file=startup-script=inicio.sh 2>/tmp/error_vm.txt; then
+    ZONA=$Z
+    break
+  fi
+  if grep -qi "stockout\|does not have enough resources\|ZONE_RESOURCE_POOL_EXHAUSTED" /tmp/error_vm.txt; then
+    echo "   No hay GPU libre en $Z."
+  else
+    cat /tmp/error_vm.txt
+    exit 1
+  fi
+done
+
+if [ -z "$ZONA" ]; then
+  echo
+  echo "😕 Ahorita no hay L4 libre en ninguna zona de us-central1."
+  echo "   Vuelve a intentar en un rato (la disponibilidad cambia seguido)."
+  exit 1
+fi
 
 echo
-echo "Listo. Jarvis ya está entrenando en la nube."
+echo "Listo. Jarvis ya está entrenando en la nube (zona $ZONA)."
 echo "Ver cómo va:   gcloud compute ssh jarvis --zone=$ZONA -- tail -f /opt/jarvis/entrenamiento.log"
 echo "Apagarla:      gcloud compute instances stop jarvis --zone=$ZONA"
 echo "Prenderla:     gcloud compute instances start jarvis --zone=$ZONA"
