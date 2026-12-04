@@ -63,6 +63,15 @@ fi
 ) &
 
 export JARVIS_CARPETA=$CEREBRO
+
+# ¿Pediste agrandar el tokenizador? (gs://CUBETA/jarvis/CAMBIAR_TOKENIZADOR)
+if [ -f "$CEREBRO/CAMBIAR_TOKENIZADOR" ]; then
+  echo "=== 🔤 Agrandando el tokenizador: $(date) ===" >> "$LOG"
+  ( cd "$CASA/mileen" && python cambiar_tokenizador.py --tamano "${JARVIS_TAMANO_VOCAB:-16000}" ) >> "$LOG" 2>&1
+  rm -f "$CEREBRO/CAMBIAR_TOKENIZADOR"
+  gcloud storage rm "gs://$CUBETA/jarvis/CAMBIAR_TOKENIZADOR" >> "$LOG" 2>&1
+  gcloud storage rsync -r "$CEREBRO" "gs://$CUBETA/jarvis" >> "$LOG" 2>&1
+fi
 export JARVIS_PASOS=3000
 # Lote según la memoria de la GPU: L4 (24 GB) aguanta 8; T4 (16 GB) solo 4.
 MEM=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1)

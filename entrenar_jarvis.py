@@ -217,6 +217,8 @@ def main():
         tok = Tokenizador().entrenar(texto, tamano=TAMANO_VOCAB)
         tok.guardar(ruta_tok)
     tokens = tokens_con_memoria(tok, texto, ruta_tok)
+    with open(os.path.join(CARPETA_SALIDA, "tokens_actuales.json"), "w") as f:
+        json.dump({"total": int(len(tokens))}, f)   # para el lector
     print(f"Tokenizador: {len(tok.vocabulario)} piezas, {len(tokens):,} "
           f"tokens ({time.time() - t0:.0f} s)")
 

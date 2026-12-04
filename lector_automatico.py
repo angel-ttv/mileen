@@ -15,7 +15,6 @@ Ajustes (variables de entorno):
     JARVIS_MB_NUEVOS=500  cuántos MB de texto nuevo bajar cada vez
     JARVIS_LOTE / JARVIS_ACUMULAR: los mismos del entrenamiento
 """
-import glob
 import json
 import os
 
@@ -45,11 +44,11 @@ def main():
     pasos = leer_json(os.path.join(CARPETA, "progreso.json"),
                       {}).get("pasos_hechos", 0)
 
-    tokens = glob.glob(os.path.join(CARPETA, "tokens_*.npy"))
-    if not tokens:
+    total = leer_json(os.path.join(CARPETA, "tokens_actuales.json"),
+                      {}).get("total")
+    if not total:
         print("📚 Lector: los tokens se calcularán al entrenar; reviso luego.")
         return
-    total = len(np.load(tokens[0], mmap_mode="r"))
 
     ruta_lector = os.path.join(CARPETA, "lector.json")
     lector = leer_json(ruta_lector, None)
