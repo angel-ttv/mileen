@@ -33,6 +33,7 @@ y /asi seguido, que es lo que más le enseña.
 import os
 import time
 
+from ajustar_jarvis import platicas_con_pesos
 from gpt import GPT, AdamW, entrenar
 from tensor import EN_GPU
 from tokenizador import Tokenizador
@@ -52,14 +53,22 @@ def anotar(ruta, texto):
 
 def repasar(modelo, tok, optim, texto, pasos):
     """Entrena unos pasos sobre `texto`. Si es corto, lo repite hasta que
-    alcance para un pedazo del tamaño del contexto."""
-    ids = tok.codificar(texto + "\n\n")
+    alcance para un pedazo del tamaño del contexto.
+    Mileen 2.3: en una plática solo cuentan las respuestas de Jarvis; si es
+    algo que le cuentas (/cuento), cuenta todo."""
+    lineas = texto.split("\n")
+    if any(l.startswith("Jarvis:") for l in lineas):
+        ids, pesos = platicas_con_pesos(tok, [texto])
+    else:
+        ids = tok.codificar(texto + "\n\n")
+        pesos = [1.0] * len(ids)
     t = modelo.config["contexto"]
-    if not ids:
+    if not ids or not any(pesos):
         return
     veces = (t + 2) // len(ids) + 1
     entrenar(modelo, ids * veces, pasos=pasos, lote=LOTE, tasa=TASA,
-             avisar=None, semilla=int(time.time()), optim=optim)
+             avisar=None, semilla=int(time.time()), optim=optim,
+             pesos=pesos * veces)
 
 
 def responder(modelo, tok, historia, saltos, temperatura):

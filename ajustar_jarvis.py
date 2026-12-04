@@ -39,9 +39,10 @@ from tokenizador import Tokenizador
 CARPETA = os.environ.get("JARVIS_CARPETA", "jarvis")
 CARPETA_PLATICAS = os.path.join(CARPETA, "platicas")
 PASOS = 1500 if EN_GPU else 150
-LOTE = 32 if EN_GPU else 8
+LOTE = int(os.environ.get("JARVIS_LOTE", 8 if EN_GPU else 4))
 TASA = 1e-4              # más chiquita que al leer (3e-4)
 PARTE_LIBRO = 0.3        # 30% libro, 70% pláticas
+MB_LIBRO = float(os.environ.get("JARVIS_MB_LIBRO", 5))  # muestra de libros
 PRUEBAS = ["hola", "¿quién eres?", "¿qué sabes hacer?"]
 
 
@@ -58,15 +59,45 @@ def leer_platicas():
     return platicas
 
 
-def leer_libro():
+def leer_libro(mb=None):
+    """Una muestra de jarvis/libros/ (Mileen 2.3: ya no todo, que son GB):
+    un pedazo de cada archivo hasta juntar `mb` MB."""
+    mb = mb or MB_LIBRO
+    rutas = sorted(glob.glob(os.path.join(CARPETA, "libros", "*.txt")))
+    if not rutas:
+        return ""
+    por_archivo = int(mb * 1e6 / len(rutas))
     partes = []
-    for ruta in sorted(glob.glob(os.path.join(CARPETA, "libros", "*.txt"))):
-        t = open(ruta, encoding="utf-8").read()
-        i, f = t.find("*** START OF"), t.find("*** END OF")
-        if i != -1 and f != -1:
-            t = t[t.find("\n", i) + 1:f]
+    for ruta in rutas:
+        with open(ruta, encoding="utf-8") as f:
+            t = f.read(por_archivo)
+        i, fin = t.find("*** START OF"), t.find("*** END OF")
+        if i != -1:
+            t = t[t.find("\n", i) + 1:fin if fin != -1 else None]
         partes.append(t.replace("\r\n", "\n"))
     return "\n\n".join(partes)
+
+
+def platicas_con_pesos(tok, platicas):
+    """Mileen 2.3: tokens de las pláticas + un peso por token.
+    Peso 1 SOLO en lo que contesta Jarvis (y su salto de línea, que es su
+    "ya terminé"). Lo que dices tú y la etiqueta "Jarvis:" pesan 0: Jarvis
+    aprende a CONTESTAR, no a imitar tus preguntas."""
+    ids, pesos = [], []
+    for platica in platicas:
+        for linea in platica.split("\n"):
+            if linea.startswith("Jarvis:"):
+                partes = [("Jarvis:", 0.0), (linea[7:] + "\n", 1.0)]
+            else:
+                partes = [(linea + "\n", 0.0)]
+            for texto, peso in partes:
+                t = tok.codificar(texto)
+                ids += t
+                pesos += [peso] * len(t)
+        t = tok.codificar("\n")
+        ids += t
+        pesos += [0.0] * len(t)
+    return ids, pesos
 
 
 def responder(modelo, tok, historia, temperatura=0.7):
@@ -99,12 +130,14 @@ def main():
 
     platicas = leer_platicas()
     libro = tok.codificar(leer_libro())
-    t_platicas = tok.codificar("\n\n".join(platicas) + "\n\n")
+    t_platicas, p_platicas = platicas_con_pesos(tok, platicas)
     # Repetir las pláticas hasta que sean ~70% de lo que ve.
     veces = max(1, round(len(libro) * (1 - PARTE_LIBRO) / PARTE_LIBRO
                          / max(len(t_platicas), 1)))
     tokens = libro + t_platicas * veces
-    print(f"Mezcla: {len(libro):,} tokens de libro + pláticas ×{veces}\n")
+    pesos = [1.0] * len(libro) + p_platicas * veces   # el libro sí cuenta
+    print(f"Mezcla: {len(libro):,} tokens de libro + pláticas ×{veces} "
+          f"(de las pláticas solo cuentan las respuestas de Jarvis)\n")
 
     optim = AdamW(modelo.parametros(), tasa=TASA)
     bloque = max(PASOS // 3, 1)
@@ -112,7 +145,8 @@ def main():
     for ronda in range(PASOS // bloque):
         entrenar(modelo, tokens, pasos=bloque, lote=LOTE, tasa=TASA,
                  avisar_cada=max(bloque // 2, 1),
-                 semilla=10_000 + hechos_antes + ronda, optim=optim)
+                 semilla=10_000 + hechos_antes + ronda, optim=optim,
+                 pesos=pesos)
         hechos = hechos_antes + (ronda + 1) * bloque
         temporal = ruta.replace(".npz", ".tmp.npz")
         modelo.guardar(temporal)

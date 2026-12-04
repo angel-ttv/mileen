@@ -313,9 +313,13 @@ def atencion_causal(q, k, v, mascara):
     return sal
 
 
-def entropia_cruzada(calificaciones, objetivos):
+def entropia_cruzada(calificaciones, objetivos, pesos=None):
     """El error de un modelo de lenguaje: qué tan poca probabilidad le dio
-    al token correcto (promedio). Es el 'loss' de las lecciones."""
+    al token correcto (promedio). Es el 'loss' de las lecciones.
+
+    Mileen 2.3: `pesos` (opcional, 0 o 1 por token) dice qué tokens cuentan.
+    Así, al enseñarle a platicar, solo cuentan las respuestas de Jarvis:
+    los tokens con peso 0 no le enseñan nada (su derivada es 0)."""
     c = calificaciones.datos
     objetivos = xp.asarray(objetivos).reshape(-1)
     n = c.shape[0]
@@ -323,12 +327,20 @@ def entropia_cruzada(calificaciones, objetivos):
     log_suma = xp.log(xp.exp(c - m).sum(axis=-1, keepdims=True)) + m
     log_p = c - log_suma
     filas = xp.arange(n)
-    perdida = -log_p[filas, objetivos].mean()
+    if pesos is None:
+        w, total = None, n
+        perdida = -log_p[filas, objetivos].mean()
+    else:
+        w = xp.asarray(pesos, dtype=TIPO).reshape(-1)
+        total = xp.maximum(w.sum(), TIPO(1.0))   # cuántos tokens cuentan
+        perdida = -(log_p[filas, objetivos] * w).sum() / total
     sal = Tensor(perdida, (calificaciones,))
 
     def atras(g):
         p = xp.exp(log_p)
         p[filas, objetivos] -= 1
-        calificaciones._sumar_grad(g * p / n)
+        if w is not None:
+            p *= w[:, None]
+        calificaciones._sumar_grad(g * p / total)
     sal._atras = atras
     return sal

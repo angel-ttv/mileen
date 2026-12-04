@@ -132,10 +132,10 @@ class GPT:
             x = bloque(x)
         return self.cabeza(self.norma(x))
 
-    def perdida(self, ids, objetivos):
+    def perdida(self, ids, objetivos, pesos=None):
         calif = self(ids)
         b, t, v = calif.forma
-        return entropia_cruzada(calif.reformar(b * t, v), objetivos)
+        return entropia_cruzada(calif.reformar(b * t, v), objetivos, pesos)
 
     # ------------------------------------------------------- escribir
     def generar(self, inicio, cuantos=100, temperatura=0.8, top_k=40,
@@ -250,6 +250,8 @@ def evaluar(modelo, tokens, lotes=20, lote=32, semilla=123):
     """Error en texto que el modelo NUNCA usó para aprender (error de prueba).
     Siempre los mismos pedazos, para comparar ronda contra ronda."""
     tokens = np.asarray(tokens)
+    if pesos is not None:   # Mileen 2.3: un peso por token (0 = no cuenta)
+        pesos = np.asarray(pesos, dtype=np.float32)
     t = modelo.config["contexto"]
     azar = np.random.default_rng(semilla)
     total = 0.0
@@ -263,7 +265,7 @@ def evaluar(modelo, tokens, lotes=20, lote=32, semilla=123):
 
 def entrenar(modelo, tokens, pasos=1000, lote=16, tasa=3e-4, avisar_cada=100,
              avisar=print, semilla=0, optim=None, tasa_fn=None, paso_inicial=0,
-             acumular=1):
+             acumular=1, pesos=None):
     """Entrena con pedazos al azar del texto. Regresa el historial de error.
     Pasa el mismo `optim` en varias llamadas para que no pierda su memoria.
     `tasa_fn(paso_global)`: si la pasas, la tasa cambia en cada paso.
@@ -271,6 +273,8 @@ def entrenar(modelo, tokens, pasos=1000, lote=16, tasa=3e-4, avisar_cada=100,
     un paso. lote=8, acumular=8 aprende como un lote de 64, pero solo ocupa
     la memoria de 8. Así cabe un Jarvis grande en la GPU."""
     tokens = np.asarray(tokens)
+    if pesos is not None:   # Mileen 2.3: un peso por token (0 = no cuenta)
+        pesos = np.asarray(pesos, dtype=np.float32)
     t = modelo.config["contexto"]
     if len(tokens) <= t + 1:
         raise ValueError("Hace falta más texto que el tamaño del contexto.")
@@ -287,7 +291,9 @@ def entrenar(modelo, tokens, pasos=1000, lote=16, tasa=3e-4, avisar_cada=100,
             inicios = azar.integers(0, len(tokens) - t - 1, size=lote)
             x = np.stack([tokens[i:i + t] for i in inicios])
             y = np.stack([tokens[i + 1:i + t + 1] for i in inicios])
-            perdida = modelo.perdida(x, y)
+            w = (None if pesos is None else
+                 np.stack([pesos[i + 1:i + t + 1] for i in inicios]))
+            perdida = modelo.perdida(x, y, w)
             # Cada pedazo cuenta 1/acumular: al final las derivadas suman
             # el promedio, igual que si fuera un solo lote grande.
             (perdida * (1.0 / acumular)).backward()
