@@ -68,6 +68,9 @@ fi
   while true; do
     sleep 600
     gcloud storage rsync -r "$CEREBRO" "gs://$CUBETA/jarvis" > /dev/null 2>&1
+    # El registro también, para verlo sin entrar a la máquina:
+    #   gcloud storage cat gs://CUBETA/entrenamiento.log | tail -n 30
+    gcloud storage cp "$LOG" "gs://$CUBETA/entrenamiento.log" > /dev/null 2>&1
   done
 ) &
 
