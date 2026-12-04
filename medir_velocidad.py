@@ -5,7 +5,10 @@ En Colab (con GPU, de preferencia la A100):
     !python medir_velocidad.py --forma actual  (el Jarvis que ya tienes)
     !python medir_velocidad.py --forma chico   (para probar sin GPU)
 
-Qué hace (tarda unos 5 minutos, NO guarda ni cambia a Jarvis):
+Para medir cuánto tarda en responder, con 64 tokens de entrada y 32 de salida:
+    python medir_velocidad.py --forma medio --generar 32 --prompt 64
+
+Qué hace el modo de entrenamiento (no guarda ni cambia a Jarvis):
   1. Arma un Jarvis de prueba con esa forma (pesos al azar: aquí no importa
      lo que sepa, solo qué tan rápido hace las cuentas).
   2. Busca el lote más grande que cabe en la memoria de la GPU.
@@ -116,7 +119,13 @@ def main():
                    help="cuánto tiempo medir (más = más exacto)")
     p.add_argument("--lote", type=int, default=None,
                    help="fijar el lote en vez de buscar el más grande")
+    p.add_argument("--generar", type=int, metavar="TOKENS",
+                   help="medir generación en vez de entrenamiento")
+    p.add_argument("--prompt", type=int, default=16, metavar="TOKENS",
+                   help="largo del texto inicial para --generar")
     a = p.parse_args()
+    if a.generar is not None and (a.generar < 1 or a.prompt < 1):
+        p.error("--generar y --prompt deben ser positivos")
 
     carpeta = os.environ.get("JARVIS_CARPETA", "jarvis")
     config = forma_actual(carpeta) if a.forma == "actual" else FORMAS[a.forma]
@@ -128,6 +137,22 @@ def main():
           f"{config['cabezas']} cabezas, contexto {t}, vocabulario {vocab}")
     print(f"   {n:,} parámetros · "
           f"{'GPU ' + gpu_nombre() if EN_GPU else 'SIN GPU (solo para probar)'}")
+
+    if a.generar is not None:
+        azar = np.random.default_rng(0)
+        inicio = azar.integers(vocab, size=a.prompt).tolist()
+        modelo.generar(inicio, cuantos=1, azar=azar)
+        tiempos = []
+        for _ in range(3):
+            azar = np.random.default_rng(1)
+            inicio_reloj = time.perf_counter()
+            modelo.generar(inicio, cuantos=a.generar, azar=azar)
+            tiempos.append(time.perf_counter() - inicio_reloj)
+        duracion = float(np.median(tiempos))
+        print(f"   Prompt: {a.prompt} tokens · salida: {a.generar} tokens")
+        print(f"   Mediana de 3 corridas: {duracion:.4f} s · "
+              f"{a.generar / duracion:.2f} tokens/s")
+        return
 
     optim = AdamW(modelo.parametros())
     azar = np.random.default_rng(0)

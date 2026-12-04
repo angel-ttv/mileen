@@ -13,7 +13,7 @@ import math
 
 import numpy as np
 
-from tensor import (EN_GPU, TIPO, Tensor, a_cpu, atencion_causal, capa_norma,
+from tensor import (EN_GPU, MEDIA, TIPO, Tensor, a_cpu, atencion_causal, capa_norma,
                     embedding, entropia_cruzada, lineal, parametro, xp)
 
 
@@ -62,7 +62,7 @@ class Atencion:
         self.ultima = None  # para ver a qué le puso atención
         self.mirar = False  # True para guardar `ultima` (gasta memoria)
 
-    def __call__(self, x):
+    def __call__(self, x, cache=None):
         b, t, d = x.forma
         hd = d // self.h
 
@@ -70,6 +70,14 @@ class Atencion:
             return z.reformar(b, t, self.h, hd).trasponer(0, 2, 1, 3)
 
         q, k, v = cabezas(self.q(x)), cabezas(self.k(x)), cabezas(self.v(x))
+        if cache:
+            # Solo consultamos el último token. Todas las claves que recibe
+            # están en su pasado o en su propia posición. El recorte 1×1
+            # de la máscara causal es cero y se aplica a todas las claves.
+            k = Tensor(xp.concatenate((cache[0], k.datos), axis=-2))
+            v = Tensor(xp.concatenate((cache[1], v.datos), axis=-2))
+        if cache is not None:
+            cache[:] = [k.datos, v.datos]
         # Mileen 1.8: puntajes -> escala -> máscara -> softmax -> mezclar,
         # todo en una operación que gasta mucha menos memoria (tensor.py).
         atendido = atencion_causal(q, k, v, self.mascara)
@@ -89,8 +97,8 @@ class Bloque:
         self.mlp1 = Lineal(d, 4 * d, azar)
         self.mlp2 = Lineal(4 * d, d, azar, escala=escala_salida)
 
-    def __call__(self, x):
-        x = x + self.atencion(self.n1(x))                  # mirar el contexto
+    def __call__(self, x, cache=None):
+        x = x + self.atencion(self.n1(x), cache)           # mirar el contexto
         return x + self.mlp2(self.mlp1(self.n2(x)).gelu())  # pensar
 
     def parametros(self):
@@ -138,14 +146,37 @@ class GPT:
         return entropia_cruzada(calif.reformar(b * t, v), objetivos, pesos)
 
     # ------------------------------------------------------- escribir
+    def _generar_con_cache(self, ids, cache, posicion):
+        ids = xp.asarray([ids])
+        posiciones = xp.arange(posicion, posicion + ids.shape[1])
+        x = embedding(self.tokens, ids) + embedding(self.posiciones, posiciones)
+        for bloque, memoria in zip(self.bloques, cache):
+            x = bloque(x, memoria)
+        return self.cabeza(self.norma(x)).datos[0, -1]
+
     def generar(self, inicio, cuantos=100, temperatura=0.8, top_k=40,
                 parar_en=None, azar=None):
         azar = azar or np.random.default_rng()
         tokens = list(inicio)
         contexto = self.config["contexto"]
-        for _ in range(cuantos):
-            ventana = np.array([tokens[-contexto:]])
-            calif = a_cpu(self(ventana).datos)[0, -1] / temperatura
+        cache = None
+        # En fp16, _mm cambia su escala según el máximo de la entrada
+        # completa. Las proyecciones previas pueden cambiar al añadir un token.
+        # Si se pidió inspeccionar atención, conservamos la matriz completa.
+        if (0 < len(tokens) < contexto and not MEDIA
+                and not any(b.atencion.mirar for b in self.bloques)):
+            cache = [[] for _ in self.bloques]
+        for paso in range(cuantos):
+            if cache is not None and len(tokens) <= contexto:
+                ids = tokens if paso == 0 else tokens[-1:]
+                logits = self._generar_con_cache(ids, cache, len(tokens) - len(ids))
+                calif = a_cpu(logits) / temperatura
+            else:
+                # Al retirar el primer token, todos cambian de posición y
+                # también pierden una parte de su historial de atención.
+                cache = None
+                ventana = np.array([tokens[-contexto:]])
+                calif = a_cpu(self(ventana).datos)[0, -1] / temperatura
             if top_k:
                 corte = np.sort(calif)[-min(top_k, len(calif))]
                 calif = np.where(calif < corte, -np.inf, calif)
