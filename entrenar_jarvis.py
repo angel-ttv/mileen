@@ -196,7 +196,8 @@ def guardar_seguro(modelo, ruta_modelo, ruta_progreso, hechos):
 def main():
     os.makedirs(os.path.join(CARPETA_SALIDA, "libros"), exist_ok=True)
     os.makedirs(CARPETA_TUYA, exist_ok=True)
-    print("Calculadora:", "GPU (CuPy) 🚀" if EN_GPU else "CPU (NumPy)")
+    print("Calculadora:", "GPU (CuPy) 🚀" if EN_GPU else "CPU (NumPy)",
+          "· media precisión (fp16) ⚡" if MEDIA else "")
 
     texto = juntar_texto()
     print(f"Texto total: {len(texto) / 1e6:.1f} millones de letras")
