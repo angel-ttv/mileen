@@ -95,7 +95,32 @@ fi
 echo "GPU con ${MEM} MiB → lote $JARVIS_LOTE × $JARVIS_ACUMULAR" >> "$LOG"
 export MILEEN_MEDIA=1         # fp16: más rápido
 cd "$CASA/mileen"
+
+# ¿Pediste enseñarle a platicar? (gs://CUBETA/jarvis/ENSENAR_A_PLATICAR)
+# Baja miles de pláticas de ejemplo, junta las correcciones de la página
+# y crea un jarvis_platica.npz nuevo. Luego sigue entrenando normal.
+ensenar_a_platicar() {
+  gcloud storage ls "gs://$CUBETA/jarvis/ENSENAR_A_PLATICAR" > /dev/null 2>&1 || return 0
+  echo "=== 🗣️ Enseñando a platicar: $(date) ===" >> "$LOG"
+  mkdir -p "$CEREBRO/platicas"
+  gcloud storage cp "gs://$CUBETA/charla/mis_textos/voz.txt" \
+    "$CEREBRO/platicas/pagina.txt" >> "$LOG" 2>&1 || true
+  "$PY" bajar_platicas.py >> "$LOG" 2>&1
+  if JARVIS_PASOS_PLATICA=${JARVIS_PASOS_PLATICA:-3000} "$PY" ajustar_jarvis.py >> "$LOG" 2>&1; then
+    rm -f "$CEREBRO/ENSENAR_A_PLATICAR"
+    gcloud storage rm "gs://$CUBETA/jarvis/ENSENAR_A_PLATICAR" >> "$LOG" 2>&1
+    gcloud storage rsync -r "$CEREBRO" "gs://$CUBETA/jarvis" >> "$LOG" 2>&1
+    echo "=== ✅ jarvis_platica listo: $(date) ===" >> "$LOG"
+  else
+    echo "=== ⚠️ No pude enseñarle a platicar; sigo entrenando normal. ===" >> "$LOG"
+    rm -f "$CEREBRO/ENSENAR_A_PLATICAR"
+    gcloud storage mv "gs://$CUBETA/jarvis/ENSENAR_A_PLATICAR" \
+      "gs://$CUBETA/ENSENAR_A_PLATICAR_fallo" >> "$LOG" 2>&1
+  fi
+}
+
 while true; do
+  ensenar_a_platicar
   # Lector automático: si ya releyó mucho su texto, baja texto nuevo.
   "$PY" lector_automatico.py >> "$LOG" 2>&1 || true
   if ! "$PY" entrenar_jarvis.py >> "$LOG" 2>&1; then

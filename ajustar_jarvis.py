@@ -38,7 +38,7 @@ from tokenizador import Tokenizador
 
 CARPETA = os.environ.get("JARVIS_CARPETA", "jarvis")
 CARPETA_PLATICAS = os.path.join(CARPETA, "platicas")
-PASOS = 1500 if EN_GPU else 150
+PASOS = int(os.environ.get("JARVIS_PASOS_PLATICA", 1500 if EN_GPU else 150))
 LOTE = int(os.environ.get("JARVIS_LOTE", 8 if EN_GPU else 4))
 TASA = 1e-4              # más chiquita que al leer (3e-4)
 PARTE_LIBRO = 0.3        # 30% libro, 70% pláticas
@@ -120,6 +120,16 @@ def main():
     hechos_antes = 0
     if os.path.exists(ruta):
         modelo = GPT.cargar(ruta)
+        if modelo.config["vocabulario"] != len(tok.vocabulario):
+            # Es de antes de cambiar el tokenizador: se respalda y se empieza
+            # otra vez desde el Jarvis grande (que ya usa el tokenizador nuevo).
+            viejo = modelo.config["vocabulario"]
+            os.replace(ruta, ruta.replace(".npz", f"_respaldo_vocab{viejo}.npz"))
+            if os.path.exists(ruta_progreso):
+                os.remove(ruta_progreso)
+            print(f"♻️ jarvis_platica era del tokenizador de {viejo} piezas: "
+                  "lo respaldé y empiezo desde Jarvis v0.")
+    if os.path.exists(ruta):
         if os.path.exists(ruta_progreso):
             hechos_antes = json.load(open(ruta_progreso))["pasos_hechos"]
         print(f"🗣️ Jarvis platicador encontrado: sigue desde el paso "
