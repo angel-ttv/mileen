@@ -1,0 +1,67 @@
+#!/bin/bash
+# Esto corre SOLO dentro de la máquina de Google Cloud cada vez que prende.
+# No lo corras tú: arrancar_vm.sh se lo pasa a la máquina.
+#
+# Qué hace:
+#   1. Espera a que la GPU esté lista.
+#   2. Baja (o actualiza) Mileen desde tu GitHub.
+#   3. Baja el cerebro de Jarvis de la cubeta.
+#   4. Entrena sin parar. Cada 10 minutos sube el cerebro a la cubeta.
+
+CUBETA=$(curl -s -H "Metadata-Flavor: Google" \
+  http://metadata.google.internal/computeMetadata/v1/instance/attributes/cubeta)
+CASA=/opt/jarvis
+CEREBRO=$CASA/cerebro
+LOG=$CASA/entrenamiento.log
+mkdir -p "$CEREBRO"
+cd "$CASA"
+
+echo "=== Jarvis despertó: $(date) ===" >> "$LOG"
+
+# 1) Esperar la GPU (la primera vez instala el driver y tarda unos minutos).
+for i in $(seq 1 90); do
+  nvidia-smi > /dev/null 2>&1 && break
+  sleep 10
+done
+nvidia-smi >> "$LOG" 2>&1
+
+# 2) Mileen.
+if [ -d mileen ]; then
+  git -C mileen pull >> "$LOG" 2>&1
+else
+  git clone https://github.com/angel-ttv/mileen.git >> "$LOG" 2>&1
+fi
+pip install -q numpy cupy-cuda12x datasets >> "$LOG" 2>&1 \
+  || pip install -q --break-system-packages numpy cupy-cuda12x datasets >> "$LOG" 2>&1
+
+# 3) Cerebro desde la cubeta.
+gcloud storage rsync -r "gs://$CUBETA/jarvis" "$CEREBRO" >> "$LOG" 2>&1
+
+# 4) Subir el cerebro cada 10 minutos (por si Google apaga la máquina Spot).
+(
+  while true; do
+    sleep 600
+    gcloud storage rsync -r "$CEREBRO" "gs://$CUBETA/jarvis" > /dev/null 2>&1
+  done
+) &
+
+export JARVIS_CARPETA=$CEREBRO
+export JARVIS_PASOS=3000
+export JARVIS_LOTE=8          # L4: 24 GB
+export JARVIS_ACUMULAR=4
+export MILEEN_MEDIA=1         # fp16: más rápido
+cd "$CASA/mileen"
+while true; do
+  if ! python entrenar_jarvis.py >> "$LOG" 2>&1; then
+    # Algo tronó: sube lo último bueno y APAGA la máquina para que no
+    # siga cobrando sin hacer nada.
+    echo "=== 🛑 Se detuvo por un error: $(date). Apago la máquina. ===" >> "$LOG"
+    gcloud storage rsync -r "$CEREBRO" "gs://$CUBETA/jarvis" >> "$LOG" 2>&1
+    gcloud storage cp "$LOG" "gs://$CUBETA/ultimo_error.log" > /dev/null 2>&1
+    shutdown -h now
+    exit 1
+  fi
+  gcloud storage rsync -r "$CEREBRO" "gs://$CUBETA/jarvis" >> "$LOG" 2>&1
+  echo "=== Vuelta terminada: $(date). Sigo aprendiendo. ===" >> "$LOG"
+  sleep 5
+done
