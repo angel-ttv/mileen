@@ -32,7 +32,7 @@ if gcloud storage ls "gs://$CUBETA/ultimo_error.log" > /dev/null 2>&1; then
   sube_log; exit 0
 fi
 
-INFO=$(gcloud compute instances list --filter="name=jarvis" \
+INFO=$(gcloud compute instances list --filter="name~^jarvis$" \
   --format="value(zone.basename(),status)" 2>>"$LOG")
 ZONA=$(echo "$INFO" | awk '{print $1}')
 ESTADO=$(echo "$INFO" | awk '{print $2}')
@@ -58,7 +58,7 @@ esac
 
 if (cd "$DIR" && bash arrancar_vm.sh) >> "$LOG" 2>&1; then
   anota "✅ Jarvis creado otra vez: $(gcloud compute instances list \
-    --filter='name=jarvis' --format='value(zone.basename())')"
+    --filter='name~^jarvis$' --format='value(zone.basename())')"
 else
   anota "😕 No hubo GPU libre en ninguna zona. Pruebo en 10 minutos."
 fi
