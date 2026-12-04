@@ -250,8 +250,6 @@ def evaluar(modelo, tokens, lotes=20, lote=32, semilla=123):
     """Error en texto que el modelo NUNCA usó para aprender (error de prueba).
     Siempre los mismos pedazos, para comparar ronda contra ronda."""
     tokens = np.asarray(tokens)
-    if pesos is not None:   # Mileen 2.3: un peso por token (0 = no cuenta)
-        pesos = np.asarray(pesos, dtype=np.float32)
     t = modelo.config["contexto"]
     azar = np.random.default_rng(semilla)
     total = 0.0
