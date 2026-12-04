@@ -18,6 +18,20 @@ cd "$CASA"
 
 echo "=== Jarvis despertó: $(date) ===" >> "$LOG"
 
+# 0) Usar siempre la versión más nueva de este script (la de GitHub). Así,
+#    cuando se mejora Mileen, basta con reiniciar la máquina.
+if [ -d mileen ]; then
+  git -C mileen pull >> "$LOG" 2>&1
+else
+  git clone https://github.com/angel-ttv/mileen.git >> "$LOG" 2>&1
+fi
+if [ -z "$JARVIS_ACTUALIZADO" ] && [ -f mileen/nube/inicio.sh ] \
+   && ! cmp -s "$0" mileen/nube/inicio.sh; then
+  echo "(uso el inicio.sh nuevo de GitHub)" >> "$LOG"
+  export JARVIS_ACTUALIZADO=1
+  exec bash mileen/nube/inicio.sh
+fi
+
 # 1) Esperar la GPU (la primera vez instala el driver y tarda unos minutos).
 for i in $(seq 1 90); do
   nvidia-smi > /dev/null 2>&1 && break
@@ -25,12 +39,8 @@ for i in $(seq 1 90); do
 done
 nvidia-smi >> "$LOG" 2>&1
 
-# 2) Mileen.
-if [ -d mileen ]; then
-  git -C mileen pull >> "$LOG" 2>&1
-else
-  git clone https://github.com/angel-ttv/mileen.git >> "$LOG" 2>&1
-fi
+# 2) Mileen (ya se bajó arriba) y lo que necesita.
+command -v g++ > /dev/null || apt-get install -y -q g++ >> "$LOG" 2>&1
 pip install -q numpy cupy-cuda12x datasets >> "$LOG" 2>&1 \
   || pip install -q --break-system-packages numpy cupy-cuda12x datasets >> "$LOG" 2>&1
 
@@ -65,6 +75,8 @@ echo "GPU con ${MEM} MiB → lote $JARVIS_LOTE × $JARVIS_ACUMULAR" >> "$LOG"
 export MILEEN_MEDIA=1         # fp16: más rápido
 cd "$CASA/mileen"
 while true; do
+  # Lector automático: si ya releyó mucho su texto, baja texto nuevo.
+  python lector_automatico.py >> "$LOG" 2>&1 || true
   if ! python entrenar_jarvis.py >> "$LOG" 2>&1; then
     # Algo tronó: sube lo último bueno y APAGA la máquina para que no
     # siga cobrando sin hacer nada.
