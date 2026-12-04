@@ -32,7 +32,15 @@ if [ -z "$CHARLA_ACTUALIZADO" ] && [ -f mileen/nube/charla_inicio.sh ] \
   exec bash mileen/nube/charla_inicio.sh
 fi
 
-# 1) Python propio y Caddy (solo la primera vez).
+# 1) Memoria de emergencia (swap de 4 GB): Jarvis ya tiene ~80 millones de
+#    parámetros y al aprender casi llena los 4 GB de la máquina.
+if [ ! -f /swapfile ]; then
+  fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile >> "$LOG" 2>&1
+  echo "/swapfile none swap sw 0 0" >> /etc/fstab
+fi
+swapon /swapfile 2>/dev/null
+
+# Python propio y Caddy (solo la primera vez).
 if [ ! -x "$CASA/venv/bin/python" ]; then
   apt-get update -q >> "$LOG" 2>&1
   apt-get install -y -q python3-venv python3-pip g++ debian-keyring \
@@ -89,7 +97,7 @@ Environment=JARVIS_HOST=127.0.0.1
 Environment=PORT=5000
 Environment=JARVIS_APRENDER=1
 Environment=JARVIS_PASOS_CHARLA=1
-Environment=JARVIS_LOTE_CHARLA=2
+Environment=JARVIS_LOTE_CHARLA=1
 Environment=PYTHONUNBUFFERED=1
 ExecStart=$PY voz_jarvis.py
 Restart=always
