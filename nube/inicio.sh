@@ -36,6 +36,13 @@ pip install -q numpy cupy-cuda12x datasets >> "$LOG" 2>&1 \
 
 # 3) Cerebro desde la cubeta.
 gcloud storage rsync -r "gs://$CUBETA/jarvis" "$CEREBRO" >> "$LOG" 2>&1
+if [ ! -f "$CEREBRO/jarvis_v0.npz" ]; then
+  # Sin cerebro empezaría de cero: mejor no gastar y apagar.
+  echo "=== 🛑 No encontré gs://$CUBETA/jarvis/jarvis_v0.npz. Súbelo primero. Apago. ===" >> "$LOG"
+  gcloud storage cp "$LOG" "gs://$CUBETA/ultimo_error.log" > /dev/null 2>&1
+  shutdown -h now
+  exit 1
+fi
 
 # 4) Subir el cerebro cada 10 minutos (por si Google apaga la máquina Spot).
 (
