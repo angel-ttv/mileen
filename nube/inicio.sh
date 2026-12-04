@@ -54,8 +54,14 @@ fi
 
 export JARVIS_CARPETA=$CEREBRO
 export JARVIS_PASOS=3000
-export JARVIS_LOTE=8          # L4: 24 GB
-export JARVIS_ACUMULAR=4
+# Lote según la memoria de la GPU: L4 (24 GB) aguanta 8; T4 (16 GB) solo 4.
+MEM=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1)
+if [ "${MEM:-0}" -ge 20000 ]; then
+  export JARVIS_LOTE=8 JARVIS_ACUMULAR=4
+else
+  export JARVIS_LOTE=4 JARVIS_ACUMULAR=8
+fi
+echo "GPU con ${MEM} MiB → lote $JARVIS_LOTE × $JARVIS_ACUMULAR" >> "$LOG"
 export MILEEN_MEDIA=1         # fp16: más rápido
 cd "$CASA/mileen"
 while true; do
