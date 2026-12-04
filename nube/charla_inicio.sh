@@ -62,6 +62,12 @@ else
   gcloud storage rsync -r "$CEREBRO" "gs://$CUBETA/charla" >> "$LOG" 2>&1
 fi
 
+# Siempre tener también al Jarvis grande (jarvis_v0.npz): si el de la
+# plática quedó con el tokenizador viejo, voz_jarvis.py usa este.
+if [ ! -f "$CEREBRO/jarvis_v0.npz" ]; then
+  gcloud storage cp "gs://$CUBETA/jarvis/jarvis_v0.npz" "$CEREBRO/" >> "$LOG" 2>&1
+fi
+
 # 3) https con Caddy: pide el candado solo y le pasa todo a Jarvis.
 cat > /etc/caddy/Caddyfile <<EOF
 $DOMINIO {

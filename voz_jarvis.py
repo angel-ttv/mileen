@@ -60,12 +60,18 @@ for _ruta in (RUTA_BEBE, os.path.join(CARPETA, "jarvis_platica.npz"),
               os.path.join(CARPETA, "jarvis_v0.npz")):
     if os.path.exists(_ruta):
         modelo = GPT.cargar(_ruta)
+        if modelo.config["vocabulario"] != len(tok.vocabulario):
+            # Cerebro de antes de cambiar el tokenizador: no se entienden.
+            print(f"⏭️ Salto {os.path.basename(_ruta)}: es del tokenizador de "
+                  f"{modelo.config['vocabulario']} piezas, no de "
+                  f"{len(tok.vocabulario)}.")
+            continue
         print(f"👶 Cargué {os.path.basename(_ruta)} "
               f"({modelo.cuantos_parametros():,} parámetros) · "
               f"{'GPU' if EN_GPU else 'CPU'}")
         break
 else:
-    raise SystemExit(f"No encontré a Jarvis en {CARPETA}/")
+    raise SystemExit(f"No encontré a Jarvis (con este tokenizador) en {CARPETA}/")
 
 optim = AdamW(modelo.parametros(), tasa=2e-5)
 SALTOS = {i for i, p in enumerate(tok.vocabulario) if "\n" in p}
