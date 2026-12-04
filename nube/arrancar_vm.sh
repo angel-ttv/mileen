@@ -5,8 +5,7 @@
 # Córrelo en Cloud Shell (el botón >_ arriba a la derecha en
 # console.cloud.google.com):
 #     git clone https://github.com/angel-ttv/mileen.git; cd mileen/nube
-#     bash arrancar_vm.sh            (con GPU L4)
-#     GPU=a100 bash arrancar_vm.sh   (con GPU A100, más rápida y más cara)
+#     bash arrancar_vm.sh   (busca L4 en varias regiones; si no hay, T4)
 #
 # La máquina es "Spot": cuesta mucho menos, pero Google la puede apagar
 # cuando necesita la GPU. No pasa nada: Jarvis se guarda cada ronda y cuando
