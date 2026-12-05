@@ -314,33 +314,35 @@ def atencion_causal(q, k, v, mascara):
 
 
 def entropia_cruzada(calificaciones, objetivos, pesos=None):
-    """El error de un modelo de lenguaje: qué tan poca probabilidad le dio
-    al token correcto (promedio). Es el 'loss' de las lecciones.
-
-    Mileen 2.3: `pesos` (opcional, 0 o 1 por token) dice qué tokens cuentan.
-    Así, al enseñarle a platicar, solo cuentan las respuestas de Jarvis:
-    los tokens con peso 0 no le enseñan nada (su derivada es 0)."""
+    """Calcula la pérdida media, con un peso opcional para cada token."""
     c = calificaciones.datos
     objetivos = xp.asarray(objetivos).reshape(-1)
     n = c.shape[0]
     m = c.max(axis=-1, keepdims=True)
-    log_suma = xp.log(xp.exp(c - m).sum(axis=-1, keepdims=True)) + m
-    log_p = c - log_suma
+
+    # Reutiliza las exponenciales al calcular el gradiente.
+    exp_c = c - m
+    xp.exp(exp_c, out=exp_c)
+    suma = exp_c.sum(axis=-1, keepdims=True)
     filas = xp.arange(n)
+    error = xp.log(suma[:, 0]) - (c[filas, objetivos] - m[:, 0])
+
     if pesos is None:
         w, total = None, n
-        perdida = -log_p[filas, objetivos].mean()
+        perdida = error.mean()
     else:
         w = xp.asarray(pesos, dtype=TIPO).reshape(-1)
-        total = xp.maximum(w.sum(), TIPO(1.0))   # cuántos tokens cuentan
-        perdida = -(log_p[filas, objetivos] * w).sum() / total
+        total = xp.maximum(w.sum(), TIPO(1.0))
+        perdida = (error * w).sum() / total
+
     sal = Tensor(perdida, (calificaciones,))
 
     def atras(g):
-        p = xp.exp(log_p)
+        p = exp_c / suma
         p[filas, objetivos] -= 1
         if w is not None:
             p *= w[:, None]
         calificaciones._sumar_grad(g * p / total)
+
     sal._atras = atras
     return sal
