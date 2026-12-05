@@ -100,7 +100,9 @@ def optimizador_desde_mileen(modelo, optim, ruta):
             m, v = m.T, v.T
         if m.shape != p.shape:
             return False
-        optim.state[p] = {"step": torch.tensor(paso),
+        # "step" en el mismo lugar que el peso (la GPU): AdamW fused lo exige.
+        optim.state[p] = {"step": torch.tensor(paso, dtype=torch.float32,
+                                               device=p.device),
                           "exp_avg": m.contiguous().to(p.device),
                           "exp_avg_sq": v.contiguous().to(p.device)}
     return True
