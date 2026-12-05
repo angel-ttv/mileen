@@ -97,9 +97,17 @@ class JarvisGPT(nn.Module):
                 p.copy_(a.T if trans else a)
         return modelo
 
-    def guardar_npz(self, ruta):
+    @staticmethod
+    def pasos_en_npz(ruta):
+        """Paso guardado dentro del .npz (None si es de antes o de Mileen)."""
+        datos = np.load(ruta)
+        return int(datos["pasos"]) if "pasos" in datos else None
+
+    def guardar_npz(self, ruta, pasos=None):
         """Guarda en el formato de Mileen (gpt.py lo carga igual que siempre)."""
         arrays = {}
+        if pasos is not None:
+            arrays["pasos"] = np.array(pasos, dtype=np.int64)
         for i, (p, trans) in enumerate(self.parametros_mileen()):
             a = p.detach().float().cpu()
             arrays[f"p{i}"] = (a.T if trans else a).contiguous().numpy()

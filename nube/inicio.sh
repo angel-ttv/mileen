@@ -78,7 +78,10 @@ fi
 (
   while true; do
     sleep 600
-    gcloud storage rsync -r "$CEREBRO" "gs://$CUBETA/jarvis" > /dev/null 2>&1
+    # Si Jarvis está guardando, espera a que termine (máx. 5 min) para no
+    # subir archivos de rondas distintas.
+    for _ in $(seq 60); do [ -f "$CEREBRO/GUARDANDO" ] || break; sleep 5; done
+    gcloud storage rsync -r -x 'GUARDANDO|.*\.tmp.*' "$CEREBRO" "gs://$CUBETA/jarvis" > /dev/null 2>&1
     # El registro también, para verlo sin entrar a la máquina:
     #   gcloud storage cat gs://CUBETA/entrenamiento.log | tail -n 30
     gcloud storage cp "$LOG" "gs://$CUBETA/entrenamiento.log" > /dev/null 2>&1

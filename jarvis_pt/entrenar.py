@@ -44,8 +44,15 @@ PRUEBA = ej.PRUEBA
 INICIOS = ej.INICIOS
 
 
-def lote_al_azar(tokens, t, lote, azar):
-    inicios = azar.integers(0, len(tokens) - t - 1, size=lote)
+def lote_al_azar(tokens, t, lote, azar, hueco=None):
+    """hueco=(inicio, largo): ese tramo (la validación) nunca se usa."""
+    if hueco is None:
+        inicios = azar.integers(0, len(tokens) - t - 1, size=lote)
+    else:
+        h0, largo = hueco
+        salto = largo + t + 1          # ni un pedazo que toque la validación
+        inicios = azar.integers(0, len(tokens) - t - 1 - salto, size=lote)
+        inicios = np.where(inicios >= h0 - t - 1, inicios + salto, inicios)
     idx = inicios[:, None] + np.arange(t + 1)
     trozo = torch.from_numpy(tokens[idx].astype(np.int64))
     if GPU:
@@ -74,6 +81,48 @@ def evaluar(modelo, tokens, lotes=20, lote=32, semilla=123):
         total += float(perdida)
     modelo.train()
     return total / lotes
+
+
+def buscar(tokens, pedazo):
+    """Dónde empieza `pedazo` dentro de `tokens` (o None)."""
+    lugares = np.flatnonzero(tokens[:len(tokens) - len(pedazo)] == pedazo[0])
+    for k in range(1, len(pedazo)):
+        if len(lugares) == 0:
+            return None
+        lugares = lugares[tokens[lugares + k] == pedazo[k]]
+    return int(lugares[0]) if len(lugares) else None
+
+
+def validacion_fija(tokens, piezas):
+    """Siempre el MISMO texto de prueba, aunque el lector meta texto nuevo.
+
+    La primera vez guarda el 0.5% final (lo que ya se usaba de prueba) en
+    validacion.npy. Después lo busca dentro de los tokens y ese tramo nunca
+    se usa para aprender. Regresa (tokens_prueba, (inicio, largo)).
+    """
+    ruta = os.path.join(CARPETA, "validacion.npy")
+    ruta_info = os.path.join(CARPETA, "validacion.json")
+    if os.path.exists(ruta) and os.path.exists(ruta_info):
+        info = json.load(open(ruta_info))
+        prueba = np.load(ruta)
+        if info.get("piezas") == piezas:
+            donde = buscar(tokens, prueba[:64])
+            if donde is not None:
+                print(f"🧪 Validación fija: {len(prueba):,} tokens "
+                      f"(desde {info.get('desde', '?')})")
+                return prueba, (donde, len(prueba))
+            print("🧪 No encontré la validación en el texto: armo una nueva")
+        else:
+            print("🧪 Cambió el tokenizador: armo validación nueva "
+                  "(el error de prueba no se compara con el de antes)")
+    corte = int(len(tokens) * (1 - PRUEBA))
+    prueba = np.array(tokens[corte:])
+    np.save(ruta + ".tmp.npy", prueba)
+    os.replace(ruta + ".tmp.npy", ruta)
+    with open(ruta_info, "w") as f:
+        json.dump({"piezas": piezas, "desde": time.strftime("%Y-%m-%d")}, f)
+    print(f"🧪 Validación fija nueva: {len(prueba):,} tokens")
+    return prueba, (corte, len(prueba))
 
 
 def crear_optimizador(modelo, tasa=None):
@@ -109,15 +158,24 @@ def optimizador_desde_mileen(modelo, optim, ruta):
 
 
 def guardar(modelo, optim, hechos):
-    ruta_modelo = os.path.join(CARPETA, "jarvis_v0.npz")
-    temporal = ruta_modelo.replace(".npz", ".tmp.npz")
-    modelo.guardar_npz(temporal)
-    os.replace(temporal, ruta_modelo)
-    ruta_optim = os.path.join(CARPETA, "optimizador_pt.pt")
-    torch.save(optim.state_dict(), ruta_optim + ".tmp")
-    os.replace(ruta_optim + ".tmp", ruta_optim)
-    with open(os.path.join(CARPETA, "progreso.json"), "w") as f:
-        json.dump({"pasos_hechos": hechos}, f)
+    """Cada archivo lleva el número de paso adentro: si la subida a la nube
+    se corta a la mitad y quedan archivos de rondas distintas, al cargar se
+    nota y no se mezclan. GUARDANDO le avisa al subidor que espere."""
+    aviso = os.path.join(CARPETA, "GUARDANDO")
+    open(aviso, "w").close()
+    try:
+        ruta_modelo = os.path.join(CARPETA, "jarvis_v0.npz")
+        temporal = ruta_modelo.replace(".npz", ".tmp.npz")
+        modelo.guardar_npz(temporal, pasos=hechos)
+        os.replace(temporal, ruta_modelo)
+        ruta_optim = os.path.join(CARPETA, "optimizador_pt.pt")
+        torch.save({"pasos": hechos, "estado": optim.state_dict()},
+                   ruta_optim + ".tmp")
+        os.replace(ruta_optim + ".tmp", ruta_optim)
+        with open(os.path.join(CARPETA, "progreso.json"), "w") as f:
+            json.dump({"pasos_hechos": hechos}, f)
+    finally:
+        os.remove(aviso)
 
 
 def main():
@@ -144,11 +202,15 @@ def main():
     ruta_progreso = os.path.join(CARPETA, "progreso.json")
     if os.path.exists(ruta_progreso):
         hechos_antes = json.load(open(ruta_progreso))["pasos_hechos"]
+    pasos_modelo = JarvisGPT.pasos_en_npz(ruta_modelo)
+    if pasos_modelo is not None and pasos_modelo != hechos_antes:
+        print(f"⚠️ progreso.json dice {hechos_antes:,} pero el cerebro es del "
+              f"paso {pasos_modelo:,}: le creo al cerebro")
+        hechos_antes = pasos_modelo
     n = sum(p.numel() for p in modelo.parameters())
     print(f"🧠 Jarvis: {n:,} parámetros · sigue desde el paso {hechos_antes:,}")
 
-    corte = int(len(tokens) * (1 - PRUEBA))
-    tokens_prueba, tokens = tokens[corte:], tokens[:corte]
+    tokens_prueba, hueco = validacion_fija(tokens, len(tok.vocabulario))
 
     optim = crear_optimizador(modelo)
     calentar = CALENTAR
@@ -156,7 +218,13 @@ def main():
     ruta_mileen = os.path.join(CARPETA, "optimizador_v0.npz")
     if os.path.exists(ruta_pt):
         try:
-            optim.load_state_dict(torch.load(ruta_pt, map_location=DISPOSITIVO))
+            guardado = torch.load(ruta_pt, map_location=DISPOSITIVO)
+            if "estado" in guardado:       # formato nuevo, con su paso
+                if guardado["pasos"] != hechos_antes:
+                    raise ValueError(f"es del paso {guardado['pasos']:,} y el "
+                                     f"cerebro del {hechos_antes:,}")
+                guardado = guardado["estado"]
+            optim.load_state_dict(guardado)
             calentar = 0
             print("🧭 Optimizador: sigue con su memoria (PyTorch)")
         except Exception as e:  # noqa: BLE001 - el modelo cambió de tamaño
@@ -179,7 +247,7 @@ def main():
         # que, si falla, siga sin compilar en lugar de tronar el entrenamiento.
         try:
             rapido = torch.compile(modelo)
-            x, y = lote_al_azar(tokens, t, LOTE, np.random.default_rng(0))
+            x, y = lote_al_azar(tokens, t, LOTE, np.random.default_rng(0), hueco)
             with contexto_mixto():
                 _, perdida = rapido(x, y)
             perdida.backward()
@@ -207,7 +275,7 @@ def main():
             optim.zero_grad(set_to_none=True)
             suma = torch.zeros((), device=DISPOSITIVO)
             for _ in range(ACUMULAR):
-                x, y = lote_al_azar(tokens, t, LOTE, azar)
+                x, y = lote_al_azar(tokens, t, LOTE, azar, hueco)
                 with contexto_mixto():
                     _, perdida = rapido(x, y)
                 (perdida / ACUMULAR).backward()
