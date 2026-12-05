@@ -47,18 +47,29 @@ def letras_conocidas(carpeta):
     return {p for p in vocab if len(p) == 1}
 
 
+def patron_raras(conocidas):
+    """Expresión que encuentra las letras que Jarvis NO conoce (rápido)."""
+    if not conocidas:
+        return None
+    return re.compile("[^" + "".join(re.escape(c) for c in sorted(conocidas))
+                      + "]")
+
+
 def limpiar(texto, conocidas):
-    """Regresa el texto limpio, o None si no sirve."""
+    """Regresa el texto limpio, o None si no sirve.
+    `conocidas` es el patrón de patron_raras() (o un set, como antes)."""
     texto = re.sub(r"[ \t]+", " ", texto)
     texto = re.sub(r"\n{3,}", "\n\n", texto).strip()
     if len(texto) < MIN_LETRAS:
         return None
-    if conocidas:
-        raras = sum(1 for c in texto if c not in conocidas)
+    if isinstance(conocidas, (set, frozenset)):
+        conocidas = patron_raras(conocidas)
+    if conocidas is not None:
+        raras = len(conocidas.findall(texto))
         if raras > len(texto) * MAX_DESCONOCIDAS:
             return None
         if raras:
-            texto = "".join(c for c in texto if c in conocidas)
+            texto = conocidas.sub("", texto)
     return texto
 
 
@@ -100,7 +111,7 @@ def leer_parte(carpeta, mb, solo_nueva=False):
     if prog["vistos"]:
         ds = ds.skip(prog["vistos"])     # saltar lo que ya leyó
 
-    conocidas = letras_conocidas(carpeta)
+    conocidas = patron_raras(letras_conocidas(carpeta))
     if conocidas is None:
         print("⚠️  No hay tokenizador todavía: no filtro letras raras")
 

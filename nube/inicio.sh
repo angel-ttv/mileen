@@ -65,7 +65,8 @@ if [ "$MOTOR" = "pytorch" ]; then
 fi
 
 # 3) Cerebro desde la cubeta.
-gcloud storage rsync -r "gs://$CUBETA/jarvis" "$CEREBRO" >> "$LOG" 2>&1
+# leidos/ no se baja: ya se leyó y con 200 GB no cabría en el disco.
+gcloud storage rsync -r -x '^leidos/.*' "gs://$CUBETA/jarvis" "$CEREBRO" >> "$LOG" 2>&1
 if [ ! -f "$CEREBRO/jarvis_v0.npz" ]; then
   # Sin cerebro empezaría de cero: mejor no gastar y apagar.
   echo "=== 🛑 No encontré gs://$CUBETA/jarvis/jarvis_v0.npz. Súbelo primero. Apago. ===" >> "$LOG"

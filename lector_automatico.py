@@ -11,18 +11,23 @@ Lo corre solo la máquina de la nube antes de cada vuelta de entrenamiento:
 También lo puedes correr tú en Colab (con JARVIS_CARPETA puesto).
 
 Ajustes (variables de entorno):
-    JARVIS_LECTURAS=2     cuántas veces releer antes de cambiar de texto
-    JARVIS_MB_NUEVOS=500  cuántos MB de texto nuevo bajar cada vez
+    JARVIS_LECTURAS=1     cuántas veces leer antes de cambiar de texto
+    JARVIS_MB_NUEVOS=2000 cuántos MB de texto web nuevo bajar cada vez
+    JARVIS_MB_WIKI=300    cuántos MB de Wikipedia nueva bajar cada vez
+    JARVIS_GB_MAX=200     cuántos GB de texto nuevo bajar en total
     JARVIS_LOTE / JARVIS_ACUMULAR: los mismos del entrenamiento
 """
+import glob
 import json
 import os
 
 import numpy as np
 
 CARPETA = os.environ.get("JARVIS_CARPETA", "jarvis")
-LECTURAS = float(os.environ.get("JARVIS_LECTURAS", 2))
-MB_NUEVOS = float(os.environ.get("JARVIS_MB_NUEVOS", 500))
+LECTURAS = float(os.environ.get("JARVIS_LECTURAS", 1))
+MB_NUEVOS = float(os.environ.get("JARVIS_MB_NUEVOS", 2000))
+MB_WIKI = float(os.environ.get("JARVIS_MB_WIKI", 300))
+GB_MAX = float(os.environ.get("JARVIS_GB_MAX", 200))
 LOTE_TOTAL = (int(os.environ.get("JARVIS_LOTE", 32))
               * int(os.environ.get("JARVIS_ACUMULAR", 1)))
 
@@ -65,12 +70,34 @@ def main():
     if veces < LECTURAS:
         return
 
-    print(f"🌐 Ya los releyó {veces:.1f} veces: bajo {MB_NUEVOS:g} MB nuevos")
+    bajados = lector.get("mb_bajados", 0)
+    if bajados >= GB_MAX * 1000:
+        print(f"🏁 Ya bajó {bajados / 1000:.0f} GB (la meta era {GB_MAX:g} GB): "
+              "sigue releyendo lo que tiene")
+        return
+
+    print(f"🌐 Ya lo leyó {veces:.1f} veces: bajo {MB_NUEVOS:g} MB de web y "
+          f"{MB_WIKI:g} MB de Wikipedia nuevos "
+          f"(lleva {bajados / 1000:.1f} de {GB_MAX:g} GB)")
     from bajar_web import leer_parte
     nueva = leer_parte(CARPETA, MB_NUEVOS, solo_nueva=True)
     if nueva is None:
         print("🎉 Se acabó el texto web de la fuente: sigue releyendo")
-    lector = {"pasos_al_cambiar": pasos, "cambios": lector["cambios"] + 1}
+    else:
+        bajados += os.path.getsize(nueva) / 1e6
+    try:
+        import wikipedia
+        wiki = wikipedia.leer_parte(CARPETA, MB_WIKI, solo_nueva=True)
+        if wiki is not None:
+            bajados += os.path.getsize(wiki) / 1e6
+    except Exception as error:  # noqa: BLE001 - la web sola también sirve
+        print(f"   (Wikipedia no se pudo esta vez: {str(error)[:150]})")
+    # Lo ya leído se borra de la máquina: está en internet si se ocupa otra
+    # vez, y 200 GB no caben en el disco.
+    for vieja in glob.glob(os.path.join(CARPETA, "leidos", "*.txt")):
+        os.remove(vieja)
+    lector = {"pasos_al_cambiar": pasos, "cambios": lector["cambios"] + 1,
+              "mb_bajados": bajados}
     with open(ruta_lector, "w") as f:
         json.dump(lector, f)
 
