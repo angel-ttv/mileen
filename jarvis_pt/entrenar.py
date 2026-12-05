@@ -14,6 +14,7 @@ Mismos ajustes por variables: JARVIS_PASOS, JARVIS_LOTE, JARVIS_ACUMULAR,
 JARVIS_TASA, JARVIS_META. Extra: JARVIS_COMPILAR=0 apaga torch.compile.
 """
 import json
+import math
 import os
 import sys
 import time
@@ -38,6 +39,11 @@ LOTE = int(os.environ.get("JARVIS_LOTE", 8 if GPU else 2))
 ACUMULAR = int(os.environ.get("JARVIS_ACUMULAR", 4 if GPU else 1))
 TASA = float(os.environ.get("JARVIS_TASA", 3e-4))
 META = int(os.environ.get("JARVIS_META", 150_000))
+# Segundo ciclo (para los 200 GB nuevos): al pasar META, la tasa vuelve a
+# subir suave hasta CICLO_TASA y baja despacio hasta el mínimo en CICLO_META.
+CICLO_TASA = float(os.environ.get("JARVIS_CICLO_TASA", 1.5e-4))
+CICLO_META = int(os.environ.get("JARVIS_CICLO_META", 3_000_000))
+CICLO_CALENTAR = int(os.environ.get("JARVIS_CICLO_CALENTAR", 1000))
 COMPILAR = GPU and os.environ.get("JARVIS_COMPILAR", "1") == "1"
 CALENTAR = ej.CALENTAR
 PRUEBA = ej.PRUEBA
@@ -237,8 +243,18 @@ def main():
         print(f"🧭 Optimizador: nuevo (sube la tasa suave {CALENTAR} pasos)")
 
     def tasa_fn(paso):
-        return tasa_coseno(paso, TASA, TASA / 10, META, calentar=calentar,
-                           inicio=hechos_antes)
+        if paso <= META or CICLO_META <= META:
+            return tasa_coseno(paso, TASA, TASA / 10, META, calentar=calentar,
+                               inicio=hechos_antes)
+        minima = TASA / 10
+        p = paso - META
+        avance = min(p / (CICLO_META - META), 1.0)
+        tasa = minima + 0.5 * (CICLO_TASA - minima) * (1 + math.cos(math.pi * avance))
+        if p < CICLO_CALENTAR:      # sube suave desde el mínimo, sin brincos
+            tasa = minima + (tasa - minima) * p / CICLO_CALENTAR
+        if calentar and paso - hechos_antes < calentar:
+            tasa *= (paso - hechos_antes + 1) / calentar
+        return tasa
 
     t = modelo.config["contexto"]
     rapido = modelo
@@ -258,7 +274,8 @@ def main():
             optim.zero_grad(set_to_none=True)
             rapido = modelo
     print(f"Tasa ahora: {tasa_fn(hechos_antes + 1):.2e} · lote {LOTE} × "
-          f"{ACUMULAR} acumulados · meta {META:,} pasos")
+          f"{ACUMULAR} acumulados · meta {META:,} pasos · ciclo 2 hasta "
+          f"{CICLO_META:,} (máx {CICLO_TASA:.1e})")
     print(f"Error de prueba al empezar: {evaluar(modelo, tokens_prueba, lote=LOTE):.3f}\n")
 
     bloque = max(PASOS // 6, 1)
