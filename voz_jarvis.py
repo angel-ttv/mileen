@@ -31,6 +31,7 @@ from flask import Flask, jsonify, request
 import criar_jarvis
 from criar_jarvis import anotar, repasar, responder
 from gpt import GPT, AdamW
+from investigar import es_pregunta, investigar
 from tensor import EN_GPU
 from tokenizador import Tokenizador
 
@@ -81,6 +82,10 @@ SALTOS = {i for i, p in enumerate(tok.vocabulario) if "\n" in p}
 PLATICAS = os.path.join(CARPETA, "platicas", "voz.txt")
 # Lo premiado y corregido también le llega al Jarvis grande al entrenar.
 MIS_TEXTOS = os.path.join(CARPETA, "mis_textos", "voz.txt")
+# Lo que Jarvis investiga en Wikipedia/DuckDuckGo: el Jarvis grande lo lee
+# en su siguiente vuelta de la GPU (nube/inicio.sh lo copia).
+INVESTIGADO = os.path.join(CARPETA, "mis_textos", "investigado.txt")
+INVESTIGAR = os.environ.get("JARVIS_INVESTIGAR", "1") != "0"
 
 
 def guardar():
@@ -112,11 +117,14 @@ PAGINA = """<!DOCTYPE html>
   .botones{display:flex;gap:6px;margin-top:6px}
   .botones button{border:1px solid #30363d;background:#0d1117;color:#e6edf3;
        border-radius:8px;padding:4px 10px;cursor:pointer;font-size:14px}
+  .fuente{display:block;margin-top:6px;font-size:12px;color:#8b98a9}
+  .fuente a{color:#58a6ff}
   button.b{padding:10px 14px;border-radius:10px;border:none;background:#238636;color:#fff;cursor:pointer}
 </style></head><body>
 <h1>JARVIS</h1><div id="estado">Aprieta el micrófono y háblale</div>
 <button id="mic" title="Hablar">🎙️</button>
 <form id="f"><input id="t" placeholder="…o escríbele aquí"><button class="b">Enviar</button>
+<button class="b" type="button" id="buscar" title="Investigar en internet" style="background:#1f6feb">🔍</button>
 <button class="b" type="button" id="nuevo" style="background:#30363d">Nueva plática</button></form>
 <div id="chat"></div>
 <p style="color:#8b98a9;font-size:12px;max-width:92vw;text-align:center">Jarvis es una IA hecha desde cero y todavía está aprendiendo: puede decir cosas sin sentido. Aprende de lo que le dices, así que no compartas datos personales.</p>
@@ -124,7 +132,10 @@ PAGINA = """<!DOCTYPE html>
 let quien=null;try{quien=localStorage.getItem('jarvis_quien');}catch(e){}
 if(!quien){quien=Math.random().toString(36).slice(2)+Date.now().toString(36);try{localStorage.setItem('jarvis_quien',quien);}catch(e){}}
 const chat=document.getElementById('chat'),estado=document.getElementById('estado'),mic=document.getElementById('mic');
-function burbuja(txt,quien){const d=document.createElement('div');d.className=quien;d.textContent=txt;
+function burbuja(txt,quien,fuente){const d=document.createElement('div');d.className=quien;d.textContent=txt;
+  if(fuente){const f=document.createElement('span');f.className='fuente';f.append('🔎 Lo investigué: ');
+    const a=document.createElement('a');a.href=fuente;a.target='_blank';a.rel='noopener';
+    try{a.textContent=new URL(fuente).hostname;}catch(e){a.textContent='fuente';}f.append(a);d.append(f);}
   if(quien==='jarvis'&&txt&&txt!=='…'){document.querySelectorAll('.botones').forEach(b=>b.remove());
     const b=document.createElement('div');b.className='botones';
     const bien=document.createElement('button');bien.textContent='👍 Bien';
@@ -138,11 +149,14 @@ function burbuja(txt,quien){const d=document.createElement('div');d.className=qu
   chat.prepend(d);}
 function decir(txt){try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(txt);u.lang='es-MX';
   const v=speechSynthesis.getVoices().find(v=>v.lang.startsWith('es'));if(v)u.voice=v;speechSynthesis.speak(u);}catch(e){}}
-async function enviar(txt){if(!txt.trim())return;burbuja(txt,'tu');estado.textContent='Jarvis está pensando…';
-  try{const r=await fetch('/hablar'+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({texto:txt,quien})});
-    const j=await r.json();burbuja(j.respuesta||'…','jarvis');decir(j.respuesta);estado.textContent='Listo';}
+async function enviar(txt,investigar){if(!txt.trim())return;burbuja(txt,'tu');
+  estado.textContent=investigar?'🔎 Jarvis está investigando…':'Jarvis está pensando…';
+  try{const r=await fetch('/hablar'+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({texto:txt,quien,investigar:!!investigar})});
+    const j=await r.json();burbuja(j.respuesta||'…','jarvis',j.fuente);decir(j.respuesta);estado.textContent='Listo';}
   catch(e){estado.textContent='No pude hablar con Jarvis. Intenta otra vez en un momento.';}}
 document.getElementById('f').onsubmit=e=>{e.preventDefault();const t=document.getElementById('t');enviar(t.value);t.value='';};
+document.getElementById('buscar').onclick=()=>{const t=document.getElementById('t');
+  if(!t.value.trim()){estado.textContent='Escribe qué quieres que investigue y aprieta 🔍';return;}enviar(t.value,true);t.value='';};
 document.getElementById('nuevo').onclick=async()=>{await fetch('/nuevo'+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({quien})});chat.innerHTML='';estado.textContent='Nueva plática';};
 const Rec=window.SpeechRecognition||window.webkitSpeechRecognition;
 if(!Rec){estado.textContent='Este navegador no escucha voz: usa Chrome o Edge (o escríbele).';}
@@ -196,18 +210,37 @@ def hablar():
     quien = str(datos.get("quien", "anonimo"))[:64]
     if not texto:
         return jsonify(respuesta="")
+    # ¿Pide un dato? Jarvis lo investiga (fuera del candado: es internet).
+    hallado = None
+    if INVESTIGAR and (datos.get("investigar") or es_pregunta(texto)):
+        hallado = investigar(texto)
     if not candado.acquire(timeout=ESPERA):
         return jsonify(respuesta="Estoy platicando con mucha gente. "
                                  "Intenta en un momento.")
     try:
         historia = historias.pop(quien, "") + f"Tú: {texto}\n"
-        respuesta = responder(modelo, tok, historia, SALTOS, 0.7)
+        if hallado:
+            respuesta = hallado["respuesta"]
+        else:
+            respuesta = responder(modelo, tok, historia, SALTOS, 0.7)
         historia += f"Jarvis: {respuesta}\n"
         historias[quien] = historia[-6000:]
         while len(historias) > MAX_PERSONAS:
             cerrar(next(iter(historias)))
     finally:
         candado.release()
+    if hallado:
+        # Texto real (no inventado por Jarvis): se guarda para el Jarvis
+        # grande y la página también lo repasa como 👍.
+        anotar(INVESTIGADO, f"{hallado['texto']}\n\n"
+                            f"Tú: {texto}\nJarvis: {respuesta}\n\n")
+        if APRENDER:
+            try:
+                por_aprender.put_nowait((f"Tú: {texto}\nJarvis: {respuesta}",
+                                         PASOS_PREMIO))
+            except queue.Full:
+                pass
+        return jsonify(respuesta=respuesta, fuente=hallado["fuente"])
     if APRENDER:
         try:
             por_aprender.put_nowait((historia[-6000:], PASOS))

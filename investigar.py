@@ -1,0 +1,144 @@
+"""Mileen: Jarvis investiga lo que no sabe.
+
+    from investigar import es_pregunta, investigar
+    if es_pregunta("¿Qué es Python?"):
+        r = investigar("¿Qué es Python?")
+        # {"respuesta": "Python es un lenguaje...", "fuente": "https://...",
+        #  "texto": "<todo lo que leyó, para que lo aprenda>"}
+
+Orden:
+  1. La Wikipedia en español (gratis, sin clave).
+  2. Si ahí no está, DuckDuckGo (gratis, sin clave; librería ddgs).
+  3. Si nada funciona, regresa None y Jarvis contesta como siempre.
+
+Lo que encuentra se guarda en mis_textos/investigado.txt para que el Jarvis
+grande lo aprenda de verdad en su siguiente vuelta de la GPU. Ojo: por ahora
+la respuesta es el texto que encontró, no palabras de Jarvis.
+"""
+import json
+import re
+import urllib.parse
+import urllib.request
+
+AGENTE = "JarvisMileen/1.0 (https://github.com/angel-ttv/mileen)"
+TIEMPO = 8          # segundos máximos por consulta
+MAX_RESPUESTA = 450  # letras de la respuesta que se dice en voz alta
+
+# Preguntas que piden un dato (no plática): "qué es", "quién fue", etc.
+_PREGUNTA = re.compile(
+    r"^\s*¿?\s*(investiga(?:r|me)?|busca(?:r|me)?|"
+    r"qu[eé]\s+(?:es|son|era|fue|significa|quiere decir)|"
+    r"qui[eé]n(?:es)?\s+(?:es|son|era|fue|fueron|invent[oó]|cre[oó]|descubri[oó])|"
+    r"cu[aá]ndo|d[oó]nde\s+(?:est[aá]|queda|es|naci[oó])|"
+    r"c[oó]mo\s+(?:funciona|se\s+hace|se\s+dice)|"
+    r"para\s+qu[eé]\s+sirve|cu[aá]l\s+es|cu[aá]nt[oa]s?\s+)\b",
+    re.IGNORECASE)
+
+# Palabras de pregunta que se quitan para buscar solo el tema.
+_RELLENO = re.compile(
+    r"^\s*¿?\s*(?:oye|jarvis|por\s+favor|me\s+puedes|puedes|sabes)?[\s,]*"
+    r"(?:investiga(?:r|me)?|busca(?:r|me)?|"
+    r"qu[eé]\s+(?:es|son|era|fue|significa|quiere decir)|"
+    r"qui[eé]n(?:es)?\s+(?:es|son|era|fue|fueron)|"
+    r"para\s+qu[eé]\s+sirve|cu[aá]l\s+es)?\s*(?:un|una|el|la|los|las|lo)?\s+",
+    re.IGNORECASE)
+
+
+# Preguntas sobre Jarvis o sobre quien platica: esas las contesta él.
+_SOBRE_JARVIS = re.compile(
+    r"\b(jarvis|mileen|t[uú]|tu|tus|te|ti|eres|est[aá]s|yo|mi|mis|me)\b",
+    re.IGNORECASE)
+
+
+def es_pregunta(texto):
+    """¿Esto pide un dato que hay que investigar?"""
+    texto = texto or ""
+    return bool(_PREGUNTA.search(texto)) and not _SOBRE_JARVIS.search(texto)
+
+
+def tema(texto):
+    """'¿Qué es Python?' -> 'Python'."""
+    t = (texto or "").strip()
+    t2 = _RELLENO.sub("", t, count=1)
+    t = t2 if t2.strip() else t
+    return t.strip(" ¿?¡!.,;:\"'").strip()
+
+
+def _json(url):
+    pedido = urllib.request.Request(url, headers={"User-Agent": AGENTE})
+    with urllib.request.urlopen(pedido, timeout=TIEMPO) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def _recortar(texto, maximo=MAX_RESPUESTA):
+    """Corta en el final de una oración, sin pasarse de 'maximo' letras."""
+    texto = " ".join((texto or "").split())
+    if len(texto) <= maximo:
+        return texto
+    corte = texto.rfind(". ", 0, maximo)
+    return texto[:corte + 1] if corte > 80 else texto[:maximo].rstrip() + "…"
+
+
+def wikipedia(que):
+    """Resumen del artículo de la Wikipedia en español que mejor coincide."""
+    q = urllib.parse.urlencode({"action": "query", "list": "search",
+                                "srsearch": que, "srlimit": 1,
+                                "format": "json"})
+    hallados = _json("https://es.wikipedia.org/w/api.php?" + q)
+    hallados = hallados.get("query", {}).get("search", [])
+    if not hallados:
+        return None
+    titulo = hallados[0]["title"]
+    resumen = _json("https://es.wikipedia.org/api/rest_v1/page/summary/"
+                    + urllib.parse.quote(titulo.replace(" ", "_")))
+    texto = (resumen.get("extract") or "").strip()
+    if len(texto) < 40 or resumen.get("type") == "disambiguation":
+        return None
+    fuente = (resumen.get("content_urls", {}).get("desktop", {}).get("page")
+              or "https://es.wikipedia.org/wiki/"
+              + urllib.parse.quote(titulo.replace(" ", "_")))
+    return {"respuesta": _recortar(texto), "fuente": fuente,
+            "texto": f"{titulo}\n{texto}"}
+
+
+def duckduckgo(que):
+    """Primeros resultados de DuckDuckGo (librería ddgs, sin clave)."""
+    try:
+        from ddgs import DDGS
+    except ImportError:
+        print("⚠️ Falta la librería ddgs:  pip install ddgs")
+        return None
+    resultados = list(DDGS(timeout=TIEMPO).text(que, region="mx-es",
+                                                max_results=3) or [])
+    resultados = [r for r in resultados if (r.get("body") or "").strip()]
+    if not resultados:
+        return None
+    primero = resultados[0]
+    texto = "\n".join(f"{r.get('title', '')}\n{r['body'].strip()}"
+                      for r in resultados)
+    return {"respuesta": _recortar(primero["body"]),
+            "fuente": primero.get("href", ""), "texto": texto}
+
+
+def investigar(pregunta):
+    """Busca la respuesta: primero Wikipedia, luego DuckDuckGo. None si nada."""
+    que = tema(pregunta)
+    if len(que) < 2:
+        return None
+    for buscador in (wikipedia, duckduckgo):
+        try:
+            hallado = buscador(que)
+        except Exception as e:      # sin internet, bloqueado, etc.
+            print(f"⚠️ {buscador.__name__} falló buscando {que!r}: {e}")
+            hallado = None
+        if hallado:
+            hallado["buscador"] = buscador.__name__
+            hallado["tema"] = que
+            return hallado
+    return None
+
+
+if __name__ == "__main__":
+    import sys
+    pregunta = " ".join(sys.argv[1:]) or "¿Qué es Python?"
+    print(json.dumps(investigar(pregunta), ensure_ascii=False, indent=2))

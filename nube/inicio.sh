@@ -143,6 +143,10 @@ ensenar_a_platicar() {
 
 while true; do
   ensenar_a_platicar
+  # Lo que Jarvis investigó en la página (Wikipedia/DuckDuckGo): lo lee aquí.
+  mkdir -p "$CEREBRO/mis_textos"
+  gcloud storage cp "gs://$CUBETA/charla/mis_textos/investigado.txt" \
+    "$CEREBRO/mis_textos/investigado.txt" > /dev/null 2>&1 || true
   # Lector automático: si ya releyó mucho su texto, baja texto nuevo.
   "$PY" lector_automatico.py >> "$LOG" 2>&1 || true
   if [ "$MOTOR" = "pytorch" ]; then

@@ -48,7 +48,7 @@ if [ ! -x "$CASA/venv/bin/python" ]; then
   python3 -m venv "$CASA/venv" >> "$LOG" 2>&1
 fi
 PY="$CASA/venv/bin/python"
-"$PY" -m pip install -q numpy flask >> "$LOG" 2>&1
+"$PY" -m pip install -q numpy flask ddgs >> "$LOG" 2>&1
 if ! command -v caddy > /dev/null; then
   curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key \
     | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
