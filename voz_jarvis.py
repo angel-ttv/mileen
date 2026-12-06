@@ -32,6 +32,7 @@ import criar_jarvis
 from criar_jarvis import anotar, repasar, responder
 from gpt import GPT, AdamW
 from investigar import Libreta, es_pregunta, investigar
+import tablero
 from tensor import EN_GPU
 from tokenizador import Tokenizador
 
@@ -204,7 +205,7 @@ document.getElementById('ensenar').onclick=async()=>{
   const p=prompt('📚 ¿Qué le preguntarían a Jarvis?\\n(ej. ¿Qué es un taller mecánico?)');if(!p||!p.trim())return;
   const r=prompt('¿Y qué debería contestar?');if(!r||!r.trim())return;
   try{const x=await fetch('/ensenar'+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({quien,pregunta:p,respuesta:r})});
-    const j=await x.json();estado.textContent=j.ok?'📚 ¡Gracias! Jarvis va a aprender eso.':'No se pudo guardar, intenta otra vez.';cargarEstado();}
+    const j=await x.json();estado.textContent=j.ok?'📚 ¡Gracias! Lo revisan y Jarvis lo aprende.':'No se pudo guardar, intenta otra vez.';cargarEstado();}
   catch(e){estado.textContent='No se pudo guardar, intenta otra vez.';}};
 let instalar=null;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();instalar=e;
   document.getElementById('instalar').style.display='';});
@@ -224,7 +225,7 @@ else{const rec=new Rec();rec.lang='es-MX';rec.interimResults=false;
 
 @app.before_request
 def revisar_clave():
-    libres = ("/manifest.json", "/sw.js", "/estatico/")
+    libres = ("/manifest.json", "/sw.js", "/estatico/", "/admin")
     if request.path.startswith(libres):
         return None                     # ícono y datos de la app: públicos
     if CLAVE and request.args.get("clave") != CLAVE:
@@ -370,7 +371,8 @@ def ultima_vuelta(quien):
     return antes[:inicio], antes[inicio:].rstrip("\n"), historia[corte:].rstrip("\n")
 
 
-def lección(texto):
+def aprobar(texto):
+    """Lección aprobada: la página la repasa y la GPU la aprende."""
     anotar(MIS_TEXTOS, texto + "\n\n")
     estado["lecciones"] += 1
     if APRENDER:
@@ -380,6 +382,18 @@ def lección(texto):
             pass
 
 
+def lección(texto, tipo):
+    """Lo tuyo (con la llave de admin) se aprende de una vez; lo de la gente
+    espera a que lo revises en el tablero (/admin)."""
+    if tablero.es_admin():
+        aprobar(texto)
+    else:
+        tablero.poner_pendiente(texto, tipo)
+
+
+tablero.conectar(app, CARPETA, libreta, estado, aprobar)
+
+
 @app.post("/premiar")
 def premiar():
     """👍: repasa más la última respuesta para que la repita."""
@@ -387,7 +401,7 @@ def premiar():
                                                          "anonimo"))[:64]
     vuelta = ultima_vuelta(quien)
     if vuelta:
-        lección(f"{vuelta[1]}\n{vuelta[2]}")
+        lección(f"{vuelta[1]}\n{vuelta[2]}", "premio")
     return jsonify(ok=bool(vuelta))
 
 
@@ -404,7 +418,7 @@ def corregir():
     buena = f"{pregunta}\nJarvis: {correcta}"
     with candado:
         historias[quien] = antes + buena + "\n"
-    lección(buena)
+    lección(buena, "correccion")
     return jsonify(ok=True)
 
 
@@ -416,7 +430,7 @@ def ensenar():
     respuesta = " ".join(str(datos.get("respuesta", "")).split())[:MAX_TEXTO]
     if not pregunta or not respuesta:
         return jsonify(ok=False)
-    lección(f"Tú: {pregunta}\nJarvis: {respuesta}")
+    lección(f"Tú: {pregunta}\nJarvis: {respuesta}", "ensenanza")
     return jsonify(ok=True)
 
 

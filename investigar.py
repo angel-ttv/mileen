@@ -166,6 +166,10 @@ class Libreta:
             self.temas[k] = {"respuesta": hallado["respuesta"],
                              "fuente": hallado["fuente"],
                              "fecha": time.time()}
+        self.guardar()
+
+    def guardar(self):
+        with self.candado:
             os.makedirs(os.path.dirname(self.ruta) or ".", exist_ok=True)
             temporal = self.ruta + ".tmp"
             with open(temporal, "w", encoding="utf-8") as f:
