@@ -24,12 +24,24 @@ def compilar():
             and os.path.getmtime(PROGRAMA) >= os.path.getmtime(FUENTE)):
         return True
     print("🔧 Compilando el tokenizador de C++...")
-    r = subprocess.run(["g++", "-O2", "-std=c++17", "-o", PROGRAMA, FUENTE],
+    # Se compila a un archivo temporal y luego se renombra: si Google apaga
+    # la máquina a medio compilar, no queda un programa roto con fecha nueva
+    # (eso daba "Exec format error" en el siguiente arranque).
+    temporal = PROGRAMA + ".nuevo"
+    r = subprocess.run(["g++", "-O2", "-std=c++17", "-o", temporal, FUENTE],
                        capture_output=True, text=True)
     if r.returncode != 0:
         print("No se pudo compilar:\n" + r.stderr[-2000:])
         return False
+    os.replace(temporal, PROGRAMA)
     return True
+
+
+def _borrar_programa():
+    try:
+        os.remove(PROGRAMA)
+    except OSError:
+        pass
 
 
 def codificar_rapido(ruta_tokenizador, texto):
@@ -42,8 +54,18 @@ def codificar_rapido(ruta_tokenizador, texto):
             salida = os.path.join(carpeta, "tokens.bin")
             with open(entrada, "w", encoding="utf-8", newline="") as f:
                 f.write(texto)
-            r = subprocess.run([PROGRAMA, ruta_tokenizador, entrada, salida],
-                               capture_output=True, text=True)
+            try:
+                r = subprocess.run([PROGRAMA, ruta_tokenizador, entrada, salida],
+                                   capture_output=True, text=True)
+            except OSError:
+                # Programa roto (ej. compilación cortada): se borra y se
+                # vuelve a compilar una vez.
+                print("⚠️ El tokenizador de C++ estaba roto: lo recompilo")
+                _borrar_programa()
+                if not compilar():
+                    return None
+                r = subprocess.run([PROGRAMA, ruta_tokenizador, entrada, salida],
+                                   capture_output=True, text=True)
             if r.returncode != 0:
                 print("El tokenizador de C++ falló:", r.stderr.strip())
                 return None
