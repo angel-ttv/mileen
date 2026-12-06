@@ -22,6 +22,7 @@ Ojo (honesto):
 """
 import os
 import queue
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -31,7 +32,8 @@ from flask import Flask, Response, jsonify, request, send_from_directory
 import criar_jarvis
 from criar_jarvis import anotar, repasar, responder
 from gpt import GPT, AdamW
-from investigar import Libreta, es_pregunta, investigar
+from investigar import (Libreta, es_no, es_pregunta, es_si, es_tema,
+                        investigar, parecido)
 import tablero
 from tensor import EN_GPU
 from tokenizador import Tokenizador
@@ -63,6 +65,8 @@ candado = threading.Lock()   # Jarvis piensa una cosa a la vez
 estado = {"cambios": 0, "sin_guardar": 0, "lecciones": 0}
 # Cada persona (cada navegador) tiene su propia plática.
 historias = OrderedDict()
+# "¿Te refieres a Python?": lo que Jarvis le preguntó a cada persona.
+aclaraciones = {}
 por_aprender = queue.Queue(maxsize=50)
 
 tok = Tokenizador.cargar(os.path.join(CARPETA, "tokenizador.json"))
@@ -307,15 +311,38 @@ def hablar():
     if not texto:
         return jsonify(respuesta="")
     # ¿Pide un dato? Jarvis lo investiga (fuera del candado: es internet).
-    hallado = None
-    if INVESTIGAR and (datos.get("investigar") or es_pregunta(texto)):
-        hallado = libreta.buscar(texto) or investigar(texto)
+    hallado, aclarar, consulta = None, None, texto
+    previa = historias.get(quien, "")
+    ultima_de_jarvis = previa.rstrip("\n").rsplit("\n", 1)[-1]
+    jarvis_pregunto = (ultima_de_jarvis.startswith("Jarvis:")
+                       and ultima_de_jarvis.rstrip().endswith("?"))
+    pendiente = aclaraciones.pop(quien, None)   # (sugerencia, lo que escribió)
+    if INVESTIGAR and pendiente and (es_si(texto) or es_no(texto)):
+        # Contestó a "¿Te refieres a …?": sí -> la sugerencia; no -> lo suyo.
+        consulta = pendiente[0] if es_si(texto) else pendiente[1]
+        hallado = libreta.buscar(consulta) or investigar(consulta)
+    elif INVESTIGAR and (datos.get("investigar") or es_pregunta(texto)
+                         or es_tema(texto, jarvis_pregunto)):
+        # ¿Error de dedo? (algo casi igual a lo que ya platicaron o a la libreta)
+        # Solo palabras que dijo Jarvis (las de la persona pueden ser el error).
+        dijo_jarvis = " ".join(l for l in previa.splitlines()
+                               if l.startswith("Jarvis:"))
+        candidatos = list(libreta.temas) + re.findall(
+            r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{4,}", dijo_jarvis)
+        sugerencia = parecido(texto, candidatos)
+        if sugerencia:
+            aclarar = sugerencia
+            aclaraciones[quien] = (sugerencia, texto)
+        else:
+            hallado = libreta.buscar(texto) or investigar(texto)
     if not candado.acquire(timeout=ESPERA):
         return jsonify(respuesta="Estoy platicando con mucha gente. "
                                  "Intenta en un momento.")
     try:
         historia = historias.pop(quien, "") + f"Tú: {texto}\n"
-        if hallado:
+        if aclarar:
+            respuesta = f"¿Te refieres a {aclarar}?"
+        elif hallado:
             respuesta = hallado["respuesta"]
         else:
             respuesta = responder(modelo, tok, historia, SALTOS, 0.7)
@@ -325,6 +352,11 @@ def hablar():
             cerrar(next(iter(historias)))
     finally:
         candado.release()
+    if aclarar:
+        return jsonify(respuesta=respuesta)   # esto no se aprende
+    # La lección se guarda con la pregunta de verdad (no con un "sí").
+    if consulta != texto:
+        texto = f"¿Qué es {consulta}?"
     if hallado and hallado["buscador"] == "libreta":
         # Ya lo sabía: contesta de su libreta. Lo repasa otra vez (así se le
         # queda más en el cerebro), pero no lo vuelve a guardar en el texto.
@@ -337,7 +369,7 @@ def hablar():
         return jsonify(respuesta=respuesta, fuente=hallado["fuente"],
                        libreta=True)
     if hallado:
-        libreta.anotar(texto, hallado)
+        libreta.anotar(consulta, hallado)
         # Texto real (no inventado por Jarvis): se guarda para el Jarvis
         # grande y la página también lo repasa como 👍.
         anotar(INVESTIGADO, f"{hallado['texto']}\n\n"

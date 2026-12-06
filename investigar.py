@@ -15,6 +15,7 @@ Lo que encuentra se guarda en mis_textos/investigado.txt para que el Jarvis
 grande lo aprenda de verdad en su siguiente vuelta de la GPU. Ojo: por ahora
 la respuesta es el texto que encontró, no palabras de Jarvis.
 """
+import difflib
 import json
 import os
 import re
@@ -26,7 +27,9 @@ import urllib.request
 
 AGENTE = "JarvisMileen/1.0 (https://github.com/angel-ttv/mileen)"
 TIEMPO = 8          # segundos máximos por consulta
-MAX_RESPUESTA = 450  # letras de la respuesta que se dice en voz alta
+MAX_RESPUESTA = 300  # letras de la respuesta que se dice en voz alta
+ORACIONES = 2        # la respuesta: solo las primeras oraciones (el texto
+                     # completo se guarda para que lo aprenda)
 
 # Preguntas que piden un dato (no plática): "qué es", "quién fue", etc.
 _PREGUNTA = re.compile(
@@ -54,6 +57,64 @@ _SOBRE_JARVIS = re.compile(
     re.IGNORECASE)
 
 
+# Palabras de plática normal: si el mensaje es puro de estas, no es un tema.
+PLATICA = set("""hola holi buenas buenos dias tardes noches hey saludos que onda
+tal bien mal muy gracias muchas adios bye chao nos vemos hasta luego me voy
+dormir si no ok okay va sale claro perfecto jaja jajaja jeje xd lol nada
+cansado cansada sueno feliz triste aburrido aburrida enojado enojada mas o
+menos todo aqui trabajando y tu usted ah oh eh mmm aja simon nel exacto
+bueno pues entonces otra vez listo ya de acuerdo genial super excelente
+igualmente tambien porfa por favor perdon disculpa ayuda ayudame
+el la los las lo un una unos unas de del en con a al mi mis tu tus su sus se
+te le que como estas esta estoy eres soy sabes quiero puedes hacer haces
+tienes dia hoy ahorita rato vez poco mucho algo""".split())
+
+
+def _plano(texto):
+    t = unicodedata.normalize("NFD", (texto or "").lower())
+    t = "".join(c for c in t if unicodedata.category(c) != "Mn")
+    return re.sub(r"[^a-z0-9ñ ]+", " ", t).split()
+
+
+def es_tema(texto, jarvis_pregunto=False):
+    """'Python', 'fotosíntesis', 'Benito Juárez': un tema suelto (1 a 4
+    palabras) que no es plática ni respuesta a algo que Jarvis preguntó."""
+    palabras = _plano(texto)
+    if not palabras or len(palabras) > 4 or jarvis_pregunto:
+        return False
+    if _SOBRE_JARVIS.search(texto or ""):
+        return False
+    return not all(w in PLATICA for w in palabras)
+
+
+def parecido(texto, candidatos):
+    """Si el tema es casi igual (error de dedo) a algo de la plática o de la
+    libreta, regresa ese algo: 'phyton' -> 'Python'. Si es igual, None."""
+    k = llave(texto)
+    if len(k) < 4:
+        return None
+    por_llave = {}
+    for c in candidatos:
+        kc = llave(c)
+        if len(kc) >= 4 and (kc not in por_llave or tema(c)[:1].isupper()):
+            por_llave[kc] = tema(c)        # mejor con mayúscula: "Python"
+    if k in por_llave:
+        return None                       # lo escribió bien
+    hallado = difflib.get_close_matches(k, list(por_llave), n=1, cutoff=0.8)
+    return por_llave[hallado[0]] if hallado else None
+
+
+def es_si(texto):
+    p = _plano(texto)
+    return bool(p) and p[0] in {"si", "simon", "exacto", "aja", "claro",
+                                 "eso", "correcto", "yes", "sip", "ok", "va"}
+
+
+def es_no(texto):
+    p = _plano(texto)
+    return bool(p) and p[0] in {"no", "nel", "nop", "nope"}
+
+
 def es_pregunta(texto):
     """¿Esto pide un dato que hay que investigar?"""
     texto = texto or ""
@@ -75,12 +136,18 @@ def _json(url):
 
 
 def _recortar(texto, maximo=MAX_RESPUESTA):
-    """Corta en el final de una oración, sin pasarse de 'maximo' letras."""
+    """Las primeras ORACIONES oraciones, sin pasarse de 'maximo' letras."""
     texto = " ".join((texto or "").split())
-    if len(texto) <= maximo:
-        return texto
-    corte = texto.rfind(". ", 0, maximo)
-    return texto[:corte + 1] if corte > 80 else texto[:maximo].rstrip() + "…"
+    oraciones = re.split(r"(?<=[.!?])\s+(?=[¿¡A-ZÁÉÍÓÚÑ0-9])", texto)
+    corto = ""
+    for o in oraciones[:ORACIONES]:
+        if corto and len(corto) + 1 + len(o) > maximo:
+            break
+        corto = f"{corto} {o}".strip()
+    if len(corto) <= maximo:
+        return corto
+    corte = corto.rfind(". ", 0, maximo)
+    return corto[:corte + 1] if corte > 80 else corto[:maximo].rstrip() + "…"
 
 
 def wikipedia(que):

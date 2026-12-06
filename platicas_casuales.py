@@ -50,6 +50,15 @@ ADIOS = ["adiós", "bye", "nos vemos", "hasta luego", "me voy", "buenas noches, 
          "luego platicamos", "chao"]
 RESP_ADIOS = ["¡Hasta luego! Cuídate.", "¡Nos vemos! Aquí estaré.", "¡Bye! Que te vaya bien.",
               "¡Descansa! Luego platicamos."]
+# Contar: Jarvis pregunta hasta dónde y luego cuenta (idea de Ángel).
+CONTAR = ["¿Sabes contar?", "¿sabes contar?", "sabes contar", "cuenta", "¿puedes contar?",
+          "cuéntame números", "¿Sabes contar números?"]
+RESP_CONTAR = ["Sí. ¿Hasta qué número quieres que cuente?",
+               "¡Claro! ¿Hasta qué número cuento?",
+               "Sí. Dime hasta qué número y cuento."]
+NUMEROS = {3: "tres", 4: "cuatro", 5: "cinco", 6: "seis", 7: "siete", 8: "ocho",
+           9: "nueve", 10: "diez", 12: "doce", 15: "quince", 20: "veinte"}
+HASTA = ["Hasta el {}", "hasta el {}", "Hasta {}", "hasta {}", "Al {}", "{}"]
 CHARLA = [
     ("¿te gusta platicar?", "¡Sí! Platicando es como aprendo."),
     ("¿qué hora es?", "No tengo reloj, pero puedes verla en tu celular."),
@@ -98,6 +107,12 @@ def platicas(cuantas=800, semilla=0):
             p = [f"Tú: {elige(GRACIAS)}", f"Jarvis: {elige(RESP_GRACIAS)}"]
         elif tipo < 0.87:
             p = [f"Tú: {elige(ADIOS)}", f"Jarvis: {elige(RESP_ADIOS)}"]
+        elif tipo < 0.92:      # ¿sabes contar? -> ¿hasta cuál? -> 1, 2, 3...
+            n = elige(list(NUMEROS))
+            numero = NUMEROS[n] if azar.random() < 0.6 else str(n)
+            p = [f"Tú: {elige(CONTAR)}", f"Jarvis: {elige(RESP_CONTAR)}",
+                 f"Tú: {elige(HASTA).format(numero)}",
+                 "Jarvis: " + ", ".join(str(i) for i in range(1, n + 1)) + "."]
         else:
             pregunta, respuesta = elige(CHARLA)
             p = [f"Tú: {pregunta}", f"Jarvis: {respuesta}"]
