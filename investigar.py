@@ -6,7 +6,7 @@
         # {"respuesta": "Python es un lenguaje...", "fuente": "https://...",
         #  "texto": "<todo lo que leyó, para que lo aprenda>"}
 
-Orden:
+Orden (voz_jarvis.py revisa antes su libreta, ver Libreta):
   1. La Wikipedia en español (gratis, sin clave).
   2. Si ahí no está, DuckDuckGo (gratis, sin clave; librería ddgs).
   3. Si nada funciona, regresa None y Jarvis contesta como siempre.
@@ -16,7 +16,11 @@ grande lo aprenda de verdad en su siguiente vuelta de la GPU. Ojo: por ahora
 la respuesta es el texto que encontró, no palabras de Jarvis.
 """
 import json
+import os
 import re
+import threading
+import time
+import unicodedata
 import urllib.parse
 import urllib.request
 
@@ -118,6 +122,55 @@ def duckduckgo(que):
                       for r in resultados)
     return {"respuesta": _recortar(primero["body"]),
             "fuente": primero.get("href", ""), "texto": texto}
+
+
+def llave(texto):
+    """'¿Qué es el Python?' y 'que es python' -> 'python' (la misma llave)."""
+    t = unicodedata.normalize("NFD", tema(texto).lower())
+    t = "".join(c for c in t if unicodedata.category(c) != "Mn")
+    t = re.sub(r"[^a-z0-9ñ ]+", " ", t)
+    palabras = [w for w in t.split()
+                if w not in {"el", "la", "los", "las", "un", "una", "de", "del"}]
+    return " ".join(palabras)
+
+
+class Libreta:
+    """Lo que Jarvis ya investigó, para contestar al instante (a cualquier
+    persona) sin volver a buscar en internet. Se guarda en libreta.json."""
+
+    DIAS = 30   # después de esto lo vuelve a investigar (por si cambió)
+
+    def __init__(self, ruta):
+        self.ruta = ruta
+        self.candado = threading.Lock()
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                self.temas = json.load(f)
+        except (OSError, ValueError):
+            self.temas = {}
+
+    def __len__(self):
+        return len(self.temas)
+
+    def buscar(self, texto):
+        apunte = self.temas.get(llave(texto))
+        if not apunte or time.time() - apunte.get("fecha", 0) > self.DIAS * 86400:
+            return None
+        return dict(apunte, buscador="libreta")
+
+    def anotar(self, texto, hallado):
+        k = llave(texto)
+        if not k:
+            return
+        with self.candado:
+            self.temas[k] = {"respuesta": hallado["respuesta"],
+                             "fuente": hallado["fuente"],
+                             "fecha": time.time()}
+            os.makedirs(os.path.dirname(self.ruta) or ".", exist_ok=True)
+            temporal = self.ruta + ".tmp"
+            with open(temporal, "w", encoding="utf-8") as f:
+                json.dump(self.temas, f, ensure_ascii=False)
+            os.replace(temporal, self.ruta)
 
 
 def investigar(pregunta):

@@ -31,7 +31,7 @@ from flask import Flask, jsonify, request
 import criar_jarvis
 from criar_jarvis import anotar, repasar, responder
 from gpt import GPT, AdamW
-from investigar import es_pregunta, investigar
+from investigar import Libreta, es_pregunta, investigar
 from tensor import EN_GPU
 from tokenizador import Tokenizador
 
@@ -86,6 +86,9 @@ MIS_TEXTOS = os.path.join(CARPETA, "mis_textos", "voz.txt")
 # en su siguiente vuelta de la GPU (nube/inicio.sh lo copia).
 INVESTIGADO = os.path.join(CARPETA, "mis_textos", "investigado.txt")
 INVESTIGAR = os.environ.get("JARVIS_INVESTIGAR", "1") != "0"
+# Libreta: lo ya investigado se contesta al instante, sin internet.
+libreta = Libreta(os.path.join(CARPETA, "libreta.json"))
+print(f"📒 Libreta: {len(libreta)} tema(s) investigados")
 
 
 def guardar():
@@ -132,8 +135,8 @@ PAGINA = """<!DOCTYPE html>
 let quien=null;try{quien=localStorage.getItem('jarvis_quien');}catch(e){}
 if(!quien){quien=Math.random().toString(36).slice(2)+Date.now().toString(36);try{localStorage.setItem('jarvis_quien',quien);}catch(e){}}
 const chat=document.getElementById('chat'),estado=document.getElementById('estado'),mic=document.getElementById('mic');
-function burbuja(txt,quien,fuente){const d=document.createElement('div');d.className=quien;d.textContent=txt;
-  if(fuente){const f=document.createElement('span');f.className='fuente';f.append('🔎 Lo investigué: ');
+function burbuja(txt,quien,fuente,deLibreta){const d=document.createElement('div');d.className=quien;d.textContent=txt;
+  if(fuente){const f=document.createElement('span');f.className='fuente';f.append(deLibreta?'📒 Ya lo sabía: ':'🔎 Lo investigué: ');
     const a=document.createElement('a');a.href=fuente;a.target='_blank';a.rel='noopener';
     try{a.textContent=new URL(fuente).hostname;}catch(e){a.textContent='fuente';}f.append(a);d.append(f);}
   if(quien==='jarvis'&&txt&&txt!=='…'){document.querySelectorAll('.botones').forEach(b=>b.remove());
@@ -152,7 +155,7 @@ function decir(txt){try{speechSynthesis.cancel();const u=new SpeechSynthesisUtte
 async function enviar(txt,investigar){if(!txt.trim())return;burbuja(txt,'tu');
   estado.textContent=investigar?'🔎 Jarvis está investigando…':'Jarvis está pensando…';
   try{const r=await fetch('/hablar'+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({texto:txt,quien,investigar:!!investigar})});
-    const j=await r.json();burbuja(j.respuesta||'…','jarvis',j.fuente);decir(j.respuesta);estado.textContent='Listo';}
+    const j=await r.json();burbuja(j.respuesta||'…','jarvis',j.fuente,j.libreta);decir(j.respuesta);estado.textContent='Listo';}
   catch(e){estado.textContent='No pude hablar con Jarvis. Intenta otra vez en un momento.';}}
 document.getElementById('f').onsubmit=e=>{e.preventDefault();const t=document.getElementById('t');enviar(t.value);t.value='';};
 document.getElementById('buscar').onclick=()=>{const t=document.getElementById('t');
@@ -213,7 +216,7 @@ def hablar():
     # ¿Pide un dato? Jarvis lo investiga (fuera del candado: es internet).
     hallado = None
     if INVESTIGAR and (datos.get("investigar") or es_pregunta(texto)):
-        hallado = investigar(texto)
+        hallado = libreta.buscar(texto) or investigar(texto)
     if not candado.acquire(timeout=ESPERA):
         return jsonify(respuesta="Estoy platicando con mucha gente. "
                                  "Intenta en un momento.")
@@ -229,7 +232,19 @@ def hablar():
             cerrar(next(iter(historias)))
     finally:
         candado.release()
+    if hallado and hallado["buscador"] == "libreta":
+        # Ya lo sabía: contesta de su libreta. Lo repasa otra vez (así se le
+        # queda más en el cerebro), pero no lo vuelve a guardar en el texto.
+        if APRENDER:
+            try:
+                por_aprender.put_nowait((f"Tú: {texto}\nJarvis: {respuesta}",
+                                         PASOS))
+            except queue.Full:
+                pass
+        return jsonify(respuesta=respuesta, fuente=hallado["fuente"],
+                       libreta=True)
     if hallado:
+        libreta.anotar(texto, hallado)
         # Texto real (no inventado por Jarvis): se guarda para el Jarvis
         # grande y la página también lo repasa como 👍.
         anotar(INVESTIGADO, f"{hallado['texto']}\n\n"
