@@ -15,6 +15,7 @@ Qué hace:
 import hmac
 import json
 import os
+import re
 import secrets
 import subprocess
 import threading
@@ -109,9 +110,30 @@ def info_gpu():
     zona, _, status = maquina.partition("\t")
     lineas = [l for l in log.splitlines() if "error" in l.lower()
               and ("paso" in l or "prueba" in l)]
+    try:
+        ficha = json.loads(_gcloud("storage", "cat", f"{CUBETA}/jarvis/ficha.json"))
+    except ValueError:
+        ficha = {}
+    # Lo que la ficha todavía no tenga, se saca del log.
+    def ultimo(patron):
+        hallados = re.findall(patron, log)
+        return hallados[-1] if hallados else None
+    numero = lambda t: int(t.replace(",", "")) if t else None
+    ficha.setdefault("parametros", numero(ultimo(r"🧠 Jarvis: ([\d,]+) parámetros")))
+    if "tokens" not in ficha:
+        ficha["tokens"] = numero(ultimo(r"Tokenizador: \d+ piezas, ([\d,]+) tokens"))
+        ficha["vocabulario"] = numero(ultimo(r"Tokenizador: (\d+) piezas"))
+    if "letras" not in ficha:
+        m = ultimo(r"Texto total: ([\d.]+) millones de letras")
+        ficha["letras"] = int(float(m) * 1e6) if m else None
+    m = ultimo(r"Llevas ([\d,]+) artículos de unos ([\d.]+) millones")
+    if m:
+        ficha["articulos"] = numero(m[0])
+        ficha["articulos_total"] = int(float(m[1]) * 1e6)
+    ficha["pasos"] = pasos if pasos is not None else ficha.get("pasos")
     _gpu["datos"] = {
         "maquina": status or maquina,
-        "zona": zona, "pasos": pasos,
+        "zona": zona, "pasos": pasos, "ficha": ficha,
         "ultimo": lineas[-1].strip() if lineas else "",
         "error": "\n".join(error.splitlines()[-6:]) if error else ""}
     _gpu["cuando"] = time.time()
@@ -194,11 +216,17 @@ PAGINA = """<!DOCTYPE html>
  .meta{color:#8b98a9;font-size:12px}
  button{border:1px solid #30363d;background:#0d1117;color:#e6edf3;border-radius:8px;padding:6px 10px;cursor:pointer;margin-right:6px}
  .ok{background:#238636;border-color:#238636} .no{background:#da3633;border-color:#da3633}
+ .datos{display:grid;grid-template-columns:1fr auto;gap:6px 12px;font-size:14px}
+ .datos span:nth-child(odd){color:#8b98a9} .datos span:nth-child(even){text-align:right;font-weight:600}
+ .barra{height:8px;background:#0d1117;border-radius:6px;overflow:hidden;margin:4px 0 10px}
+ .barra div{height:100%;background:linear-gradient(90deg,#1f6feb,#38bdf8)}
+ svg{width:100%;height:90px;display:block;margin-top:8px}
  .rojo{color:#ff7b72} .verde{color:#3fb950} .vacio{color:#8b98a9}
 </style></head><body><main>
 <h1>🧠 TABLERO DE JARVIS</h1>
 <div class="fila" id="numeros"></div>
 <section><h2>🖥️ Entrenamiento (GPU)</h2><div id="gpu" class="vacio">Cargando…</div></section>
+<section><h2>🧠 Cerebro de Jarvis</h2><div id="cerebro" class="vacio">Cargando…</div></section>
 <section><h2>📥 Por revisar</h2>
  <div class="meta">Lo que enseñó la gente. ✅ = Jarvis lo aprende · ✏️ = lo corriges y lo aprende · 🗑️ = se borra.</div>
  <div id="pendientes"></div></section>
@@ -219,6 +247,7 @@ async function cargar(){
  gpu.append(el('div',st[0]+(g.zona?' · '+g.zona:''),st[1]));
  if(g.ultimo)gpu.append(el('div','Último: '+g.ultimo,'meta'));
  if(g.error){gpu.append(el('div','⚠️ Hay un error que detiene al vigilante:','rojo'),el('pre',g.error));}
+ cerebro(g.ficha||{});
  const pen=document.getElementById('pendientes');pen.innerHTML='';
  if(!j.pendientes.length)pen.append(el('div','Nada por revisar 🎉','vacio'));
  j.pendientes.forEach(p=>{const d=el('div',null,'item');
@@ -236,5 +265,31 @@ async function cargar(){
   const b=el('button','🗑️ Borrar tema','no');b.onclick=async()=>{if(confirm('¿Borrar “'+x.tema+'”? La próxima vez lo vuelve a investigar.')){await post('/admin/borrar_tema',{tema:x.tema});cargar();}};
   d.append(b);lib.append(d);});
 }
+function mx(n){return n==null?'?':n.toLocaleString('es-MX');}
+function corto(n){if(n==null)return '?';if(n>=1e9)return (n/1e9).toFixed(2)+' mil millones';if(n>=1e6)return (n/1e6).toFixed(1)+' millones';return mx(n);}
+function barra(cont,titulo,valor,total){if(valor==null||!total)return;const p=Math.min(100,100*valor/total);
+ cont.append(el('div',titulo+': '+mx(valor)+' de '+mx(total)+' ('+p.toFixed(1)+'%)','meta'));
+ const b=el('div',null,'barra'),r=el('div');r.style.width=p+'%';b.append(r);cont.append(b);}
+function cerebro(f){const c=document.getElementById('cerebro');c.innerHTML='';c.className='';
+ const filas=[['Parámetros',corto(f.parametros)],['Capas',mx(f.capas)],['Dimensión interna',mx(f.d)],
+  ['Cabezas de atención',mx(f.cabezas)],['Contexto (tokens que ve a la vez)',mx(f.contexto)],
+  ['Tokenizador',f.vocabulario?mx(f.vocabulario)+' piezas':'?'],['Texto que tiene',f.letras?(f.letras/1e9).toFixed(2)+' GB':'?'],
+  ['Tokens',corto(f.tokens)],['Velocidad',f.tokens_seg?mx(f.tokens_seg)+' tokens/s · '+f.s_por_paso+' s/paso':'?'],
+  ['Motor',(f.motor||'?')+(f.gpu?' · '+f.gpu:'')],
+  ['Error de prueba',f.error_prueba!=null?f.error_prueba.toFixed(3):'?']];
+ const d=el('div',null,'datos');filas.forEach(([a,b])=>d.append(el('span',a),el('span',b)));c.append(d);
+ c.append(el('div','\u00a0'));
+ barra(c,'Pasos (ciclo 2)',f.pasos,f.meta_ciclo);
+ barra(c,'Wikipedia leída (artículos)',f.articulos,f.articulos_total);
+ const h=f.historia_prueba||[];
+ if(h.length>1){c.append(el('div','📉 Error de prueba (si baja, está aprendiendo):','meta'));
+  const ys=h.map(x=>x[1]),mn=Math.min(...ys),mxv=Math.max(...ys),W=300,H=80,
+   pts=h.map((x,i)=>[(i/(h.length-1))*W,H-4-((x[1]-mn)/((mxv-mn)||1))*(H-8)]);
+  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 '+W+' '+H);svg.setAttribute('preserveAspectRatio','none');
+  const pl=document.createElementNS(ns,'polyline');pl.setAttribute('points',pts.map(p=>p.join(',')).join(' '));
+  pl.setAttribute('fill','none');pl.setAttribute('stroke','#38bdf8');pl.setAttribute('stroke-width','2');pl.setAttribute('vector-effect','non-scaling-stroke');
+  svg.append(pl);c.append(svg);
+  c.append(el('div','De '+ys[0].toFixed(3)+' a '+ys[ys.length-1].toFixed(3)+' en las últimas '+h.length+' rondas','meta'));}
+ else c.append(el('div','La gráfica del error aparece cuando la GPU termine sus siguientes rondas.','meta'));}
 cargar();setInterval(cargar,60000);
 </script></body></html>"""

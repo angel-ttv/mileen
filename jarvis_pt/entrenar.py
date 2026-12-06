@@ -163,6 +163,29 @@ def optimizador_desde_mileen(modelo, optim, ruta):
     return True
 
 
+def anotar_ficha(**datos):
+    """ficha.json: los datos de Jarvis para el tablero (/admin). Se sube a la
+    cubeta junto con el cerebro. Guarda los últimos errores de prueba."""
+    ruta = os.path.join(CARPETA, "ficha.json")
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            ficha = json.load(f)
+    except (OSError, ValueError):
+        ficha = {}
+    if "error_prueba" in datos:
+        historia = ficha.get("historia_prueba", [])
+        historia.append([datos["pasos"], round(datos["error_prueba"], 4),
+                         int(time.time())])
+        ficha["historia_prueba"] = historia[-200:]
+    ficha.update(datos, fecha=int(time.time()))
+    try:
+        with open(ruta + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(ficha, f, ensure_ascii=False)
+        os.replace(ruta + ".tmp", ruta)
+    except OSError as e:
+        print(f"(no pude escribir ficha.json: {e})")
+
+
 def guardar(modelo, optim, hechos):
     """Cada archivo lleva el número de paso adentro: si la subida a la nube
     se corta a la mitad y quedan archivos de rondas distintas, al cargar se
@@ -276,7 +299,15 @@ def main():
     print(f"Tasa ahora: {tasa_fn(hechos_antes + 1):.2e} · lote {LOTE} × "
           f"{ACUMULAR} acumulados · meta {META:,} pasos · ciclo 2 hasta "
           f"{CICLO_META:,} (máx {CICLO_TASA:.1e})")
-    print(f"Error de prueba al empezar: {evaluar(modelo, tokens_prueba, lote=LOTE):.3f}\n")
+    prueba_inicio = evaluar(modelo, tokens_prueba, lote=LOTE)
+    print(f"Error de prueba al empezar: {prueba_inicio:.3f}\n")
+    anotar_ficha(parametros=n, **{k: modelo.config[k] for k in
+                                  ("capas", "d", "cabezas", "contexto",
+                                   "vocabulario")},
+                 letras=len(texto), tokens=len(tokens), pasos=hechos_antes,
+                 meta=META, meta_ciclo=CICLO_META, lote=LOTE * ACUMULAR,
+                 motor="PyTorch", gpu=torch.cuda.get_device_name(0) if GPU else "CPU",
+                 error_prueba=prueba_inicio)
 
     bloque = max(PASOS // 6, 1)
     avisar = max(bloque // 2, 1)
@@ -313,6 +344,9 @@ def main():
         guardar(modelo, optim, hechos)
         prueba = evaluar(modelo, tokens_prueba, lote=LOTE)
         tokens_seg = (ronda + 1) * bloque * LOTE * ACUMULAR * t / (time.time() - t0)
+        anotar_ficha(pasos=hechos, error_prueba=prueba, tokens_seg=int(tokens_seg),
+                     s_por_paso=round((time.time() - t0) / ((ronda + 1) * bloque), 3),
+                     tasa=tasa)
         print(f"--- {hechos:,} pasos en total · {time.time() - t0:.0f} s · "
               f"{tokens_seg:,.0f} tokens/s · tasa {tasa:.2e} · "
               f"🧪 error de prueba {prueba:.3f} · 💾 guardado · "

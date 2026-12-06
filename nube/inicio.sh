@@ -142,6 +142,8 @@ ensenar_a_platicar() {
 }
 
 while true; do
+  # Código nuevo de GitHub en cada vuelta (sin reiniciar la máquina).
+  git -C "$CASA/mileen" pull -q >> "$LOG" 2>&1 || true
   ensenar_a_platicar
   # Lo que Jarvis investigó en la página (Wikipedia/DuckDuckGo): lo lee aquí.
   mkdir -p "$CEREBRO/mis_textos"
