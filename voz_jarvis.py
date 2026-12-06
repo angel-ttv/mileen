@@ -26,7 +26,7 @@ import threading
 import time
 from collections import OrderedDict
 
-from flask import Flask, jsonify, request
+from flask import Flask, Response, jsonify, request, send_from_directory
 
 import criar_jarvis
 from criar_jarvis import anotar, repasar, responder
@@ -51,9 +51,15 @@ MAX_TEXTO = 300          # letras por mensaje
 MAX_PERSONAS = 500       # pláticas abiertas a la vez (las más viejas se cierran)
 ESPERA = 120             # segundos máximos esperando turno
 
+# Botón 💛 Apoyar: tu link de donaciones (Mercado Pago, PayPal, Ko-fi...),
+# en JARVIS_DONAR o en el archivo donar.txt de la carpeta de Jarvis (se lee
+# cada vez, no hay que reiniciar). Si no hay link, el botón no aparece.
+DONAR = os.environ.get("JARVIS_DONAR", "")
+ESTATICO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "estatico")
+
 app = Flask(__name__)
 candado = threading.Lock()   # Jarvis piensa una cosa a la vez
-estado = {"cambios": 0, "sin_guardar": 0}
+estado = {"cambios": 0, "sin_guardar": 0, "lecciones": 0}
 # Cada persona (cada navegador) tiene su propia plática.
 historias = OrderedDict()
 por_aprender = queue.Queue(maxsize=50)
@@ -91,6 +97,21 @@ libreta = Libreta(os.path.join(CARPETA, "libreta.json"))
 print(f"📒 Libreta: {len(libreta)} tema(s) investigados")
 
 
+def _contar_lecciones():
+    """Cuántas cosas le ha enseñado la gente (👍, ✏️, 📚 e investigado)."""
+    total = 0
+    for ruta in (MIS_TEXTOS, INVESTIGADO):
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                total += sum(1 for linea in f if linea.startswith("Tú: "))
+        except OSError:
+            pass
+    return total
+
+
+estado["lecciones"] = _contar_lecciones()
+
+
 def guardar():
     estado["sin_guardar"] = 0
     temporal = RUTA_BEBE.replace(".npz", ".tmp.npz")
@@ -102,6 +123,10 @@ PAGINA = """<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Jarvis</title>
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#0b0f17">
+<link rel="icon" href="/estatico/icono-192.png">
+<link rel="apple-touch-icon" href="/estatico/icono-192.png">
 <style>
   body{margin:0;font-family:system-ui,sans-serif;background:#0b0f17;color:#e6edf3;
        display:flex;flex-direction:column;align-items:center;min-height:100vh}
@@ -115,13 +140,17 @@ PAGINA = """<!DOCTYPE html>
   .tu,.jarvis{padding:10px 14px;border-radius:14px;max-width:80%}
   .tu{align-self:flex-end;background:#1f6feb}
   .jarvis{align-self:flex-start;background:#161b22;border:1px solid #30363d}
-  form{display:flex;gap:8px;width:min(640px,92vw);margin-bottom:12px}
-  input{flex:1;padding:10px;border-radius:10px;border:1px solid #30363d;background:#0d1117;color:#e6edf3}
+  form{display:flex;flex-wrap:wrap;gap:8px;width:min(640px,92vw);margin-bottom:12px}
+  input{flex:1 1 180px;min-width:0;padding:10px;border-radius:10px;border:1px solid #30363d;background:#0d1117;color:#e6edf3}
   .botones{display:flex;gap:6px;margin-top:6px}
   .botones button{border:1px solid #30363d;background:#0d1117;color:#e6edf3;
        border-radius:8px;padding:4px 10px;cursor:pointer;font-size:14px}
   .fuente{display:block;margin-top:6px;font-size:12px;color:#8b98a9}
   .fuente a{color:#58a6ff}
+  #ayuda{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;width:min(640px,92vw);margin-bottom:12px}
+  #ayuda button,#ayuda a{padding:8px 12px;border-radius:10px;border:1px solid #30363d;background:#161b22;
+       color:#e6edf3;cursor:pointer;font-size:14px;text-decoration:none}
+  #lecciones{color:#8b98a9;font-size:13px;margin-bottom:8px}
   button.b{padding:10px 14px;border-radius:10px;border:none;background:#238636;color:#fff;cursor:pointer}
 </style></head><body>
 <h1>JARVIS</h1><div id="estado">Aprieta el micrófono y háblale</div>
@@ -129,6 +158,12 @@ PAGINA = """<!DOCTYPE html>
 <form id="f"><input id="t" placeholder="…o escríbele aquí"><button class="b">Enviar</button>
 <button class="b" type="button" id="buscar" title="Investigar en internet" style="background:#1f6feb">🔍</button>
 <button class="b" type="button" id="nuevo" style="background:#30363d">Nueva plática</button></form>
+<div id="lecciones"></div>
+<div id="ayuda">
+  <button type="button" id="ensenar">📚 Enséñale algo</button>
+  <button type="button" id="instalar" style="display:none">📲 Instalar app</button>
+  <a id="donar" target="_blank" rel="noopener" style="display:none">💛 Apoyar a Jarvis</a>
+</div>
 <div id="chat"></div>
 <p style="color:#8b98a9;font-size:12px;max-width:92vw;text-align:center">Jarvis es una IA hecha desde cero y todavía está aprendiendo: puede decir cosas sin sentido. Aprende de lo que le dices, así que no compartas datos personales.</p>
 <script>
@@ -161,6 +196,21 @@ document.getElementById('f').onsubmit=e=>{e.preventDefault();const t=document.ge
 document.getElementById('buscar').onclick=()=>{const t=document.getElementById('t');
   if(!t.value.trim()){estado.textContent='Escribe qué quieres que investigue y aprieta 🔍';return;}enviar(t.value,true);t.value='';};
 document.getElementById('nuevo').onclick=async()=>{await fetch('/nuevo'+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({quien})});chat.innerHTML='';estado.textContent='Nueva plática';};
+async function cargarEstado(){try{const r=await fetch('/estado'+location.search);const j=await r.json();
+  document.getElementById('lecciones').textContent='🧠 La gente le ha enseñado '+j.lecciones.toLocaleString('es-MX')+(j.lecciones===1?' cosa':' cosas')+' a Jarvis';
+  if(j.donar){const d=document.getElementById('donar');d.href=j.donar;d.style.display='';}}catch(e){}}
+cargarEstado();
+document.getElementById('ensenar').onclick=async()=>{
+  const p=prompt('📚 ¿Qué le preguntarían a Jarvis?\\n(ej. ¿Qué es un taller mecánico?)');if(!p||!p.trim())return;
+  const r=prompt('¿Y qué debería contestar?');if(!r||!r.trim())return;
+  try{const x=await fetch('/ensenar'+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({quien,pregunta:p,respuesta:r})});
+    const j=await x.json();estado.textContent=j.ok?'📚 ¡Gracias! Jarvis va a aprender eso.':'No se pudo guardar, intenta otra vez.';cargarEstado();}
+  catch(e){estado.textContent='No se pudo guardar, intenta otra vez.';}};
+let instalar=null;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();instalar=e;
+  document.getElementById('instalar').style.display='';});
+document.getElementById('instalar').onclick=async()=>{if(!instalar)return;instalar.prompt();await instalar.userChoice;instalar=null;
+  document.getElementById('instalar').style.display='none';};
+if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(()=>{});}
 const Rec=window.SpeechRecognition||window.webkitSpeechRecognition;
 if(!Rec){estado.textContent='Este navegador no escucha voz: usa Chrome o Edge (o escríbele).';}
 else{const rec=new Rec();rec.lang='es-MX';rec.interimResults=false;
@@ -174,6 +224,9 @@ else{const rec=new Rec();rec.lang='es-MX';rec.interimResults=false;
 
 @app.before_request
 def revisar_clave():
+    libres = ("/manifest.json", "/sw.js", "/estatico/")
+    if request.path.startswith(libres):
+        return None                     # ícono y datos de la app: públicos
     if CLAVE and request.args.get("clave") != CLAVE:
         return "🔒 Jarvis es privado.", 403
 
@@ -181,6 +234,45 @@ def revisar_clave():
 @app.get("/")
 def inicio():
     return PAGINA
+
+
+@app.get("/manifest.json")
+def manifiesto():
+    return jsonify(name="Jarvis", short_name="Jarvis",
+                   description="Platica con Jarvis y enséñale cosas nuevas",
+                   start_url="/" + (f"?clave={CLAVE}" if CLAVE else ""),
+                   display="standalone", background_color="#0b0f17",
+                   theme_color="#0b0f17", lang="es",
+                   icons=[{"src": "/estatico/icono-192.png", "sizes": "192x192",
+                           "type": "image/png"},
+                          {"src": "/estatico/icono-512.png", "sizes": "512x512",
+                           "type": "image/png", "purpose": "any maskable"}])
+
+
+@app.get("/sw.js")
+def trabajador():
+    # Mínimo para que el celular deje instalarla como app (no guarda nada).
+    return Response("self.addEventListener('fetch',()=>{});",
+                    mimetype="application/javascript")
+
+
+@app.get("/estatico/<path:archivo>")
+def estatico(archivo):
+    return send_from_directory(ESTATICO, archivo)
+
+
+def link_donar():
+    try:
+        with open(os.path.join(CARPETA, "donar.txt"), encoding="utf-8") as f:
+            link = f.read().strip()
+    except OSError:
+        link = DONAR
+    return link if link.startswith("https://") else ""
+
+
+@app.get("/estado")
+def ver_estado():
+    return jsonify(lecciones=estado["lecciones"], donar=link_donar())
 
 
 def cerrar(quien):
@@ -249,6 +341,7 @@ def hablar():
         # grande y la página también lo repasa como 👍.
         anotar(INVESTIGADO, f"{hallado['texto']}\n\n"
                             f"Tú: {texto}\nJarvis: {respuesta}\n\n")
+        estado["lecciones"] += 1
         if APRENDER:
             try:
                 por_aprender.put_nowait((f"Tú: {texto}\nJarvis: {respuesta}",
@@ -279,6 +372,7 @@ def ultima_vuelta(quien):
 
 def lección(texto):
     anotar(MIS_TEXTOS, texto + "\n\n")
+    estado["lecciones"] += 1
     if APRENDER:
         try:
             por_aprender.put_nowait((texto, PASOS_PREMIO))
@@ -311,6 +405,18 @@ def corregir():
     with candado:
         historias[quien] = antes + buena + "\n"
     lección(buena)
+    return jsonify(ok=True)
+
+
+@app.post("/ensenar")
+def ensenar():
+    """📚: alguien le enseña una pregunta con su respuesta, sin platicar."""
+    datos = request.get_json(silent=True) or {}
+    pregunta = " ".join(str(datos.get("pregunta", "")).split())[:MAX_TEXTO]
+    respuesta = " ".join(str(datos.get("respuesta", "")).split())[:MAX_TEXTO]
+    if not pregunta or not respuesta:
+        return jsonify(ok=False)
+    lección(f"Tú: {pregunta}\nJarvis: {respuesta}")
     return jsonify(ok=True)
 
 
