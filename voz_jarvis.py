@@ -88,7 +88,13 @@ for _ruta in (RUTA_BEBE, os.path.join(CARPETA, "jarvis_platica.npz"),
 else:
     raise SystemExit(f"No encontré a Jarvis (con este tokenizador) en {CARPETA}/")
 
-optim = AdamW(modelo.parametros(), tasa=2e-5)
+if APRENDER and modelo.cuantos_parametros() > 150_000_000:
+    # Un Jarvis grande no cabe en la RAM de la página si además aprende
+    # (el optimizador ocupa 3 veces el cerebro). Lo aprobado en el tablero
+    # igual le llega: lo aprende la GPU en la ronda de pláticas de la noche.
+    print("🧠 Jarvis es grande: la página solo platica, no aprende aquí.")
+    APRENDER = False
+optim = AdamW(modelo.parametros(), tasa=2e-5) if APRENDER else None
 SALTOS = {i for i, p in enumerate(tok.vocabulario) if "\n" in p}
 PLATICAS = os.path.join(CARPETA, "platicas", "voz.txt")
 # Lo premiado y corregido también le llega al Jarvis grande al entrenar.

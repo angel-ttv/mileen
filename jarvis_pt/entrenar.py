@@ -208,7 +208,62 @@ def guardar(modelo, optim, hechos):
         os.remove(aviso)
 
 
+def _cubeta():
+    """La cubeta de la máquina (del metadata de Google), o JARVIS_CUBETA."""
+    if os.environ.get("JARVIS_CUBETA"):
+        return os.environ["JARVIS_CUBETA"]
+    import urllib.request
+    try:
+        pedido = urllib.request.Request(
+            "http://metadata.google.internal/computeMetadata/v1/instance/"
+            "attributes/cubeta", headers={"Metadata-Flavor": "Google"})
+        return urllib.request.urlopen(pedido, timeout=3).read().decode().strip()
+    except Exception:  # noqa: BLE001 - fuera de Google Cloud
+        return ""
+
+
+def crecer_si_lo_piden():
+    """Orden de crecer: gs://CUBETA/jarvis/CRECER con, por ejemplo,
+        --ancho 1024 --capas 24
+    Crece sin olvidar (crecer.py), respalda el cerebro de antes, empieza un
+    optimizador nuevo y borra la orden. También sirve un CRECER local en la
+    carpeta (para probar sin la nube)."""
+    import shlex
+    import subprocess
+    orden, cubeta = "", _cubeta()
+    local = os.path.join(CARPETA, "CRECER")
+    if os.path.exists(local):
+        orden = open(local).read()
+    elif cubeta:
+        r = subprocess.run(["gcloud", "storage", "cat",
+                            f"gs://{cubeta}/jarvis/CRECER"],
+                           capture_output=True, text=True)
+        orden = r.stdout if r.returncode == 0 else ""
+    if not orden.strip():
+        return
+    meta = {"--capas": None, "--ancho": None, "--contexto": None}
+    partes = shlex.split(orden)
+    for i, p in enumerate(partes[:-1]):
+        if p in meta:
+            meta[p] = int(partes[i + 1])
+    print(f"🌱 Orden de crecer: {orden.strip()}", flush=True)
+    from crecer import crecer_guardado
+    crecer_guardado(os.path.join(CARPETA, "jarvis_v0.npz"), meta["--capas"],
+                    meta["--contexto"], meta["--ancho"])
+    for viejo in ("optimizador_pt.pt", "optimizador_v0.npz"):
+        ruta = os.path.join(CARPETA, viejo)
+        if os.path.exists(ruta):
+            os.replace(ruta, ruta + ".antes_de_crecer")
+    if os.path.exists(local):
+        os.remove(local)
+    elif cubeta:
+        subprocess.run(["gcloud", "storage", "mv", f"gs://{cubeta}/jarvis/CRECER",
+                        f"gs://{cubeta}/CRECER_hecho"], capture_output=True)
+    print("🌱 Listo: Jarvis creció sin olvidar. Sigo entrenando.", flush=True)
+
+
 def main():
+    crecer_si_lo_piden()
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
     nombre = torch.cuda.get_device_name(0) if GPU else "CPU"
