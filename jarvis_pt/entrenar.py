@@ -28,6 +28,7 @@ import torch  # noqa: E402
 
 import entrenar_jarvis as ej  # noqa: E402
 from gpt import tasa_coseno  # noqa: E402
+from jarvis_pt.datos import tokens_y_letras  # noqa: E402
 from jarvis_pt.modelo import JarvisGPT  # noqa: E402
 from tokenizador import Tokenizador  # noqa: E402
 
@@ -214,11 +215,11 @@ def main():
     print(f"Calculadora: PyTorch {torch.__version__} · {nombre} · bf16"
           f"{' · torch.compile' if COMPILAR else ''}")
 
-    texto = ej.juntar_texto()
-    print(f"Texto total: {len(texto) / 1e6:.1f} millones de letras")
     ruta_tok = os.path.join(CARPETA, "tokenizador.json")
     tok = Tokenizador.cargar(ruta_tok)
-    tokens = ej.tokens_con_memoria(tok, texto, ruta_tok)
+    # Archivo por archivo: ya no se junta todo el texto en la RAM (oom-kill).
+    tokens, letras = tokens_y_letras(tok, ruta_tok)
+    print(f"Texto total: {letras / 1e6:.1f} millones de letras")
     with open(os.path.join(CARPETA, "tokens_actuales.json"), "w") as f:
         json.dump({"total": int(len(tokens))}, f)   # para el lector
     print(f"Tokenizador: {len(tok.vocabulario)} piezas, {len(tokens):,} tokens")
@@ -304,7 +305,7 @@ def main():
     anotar_ficha(parametros=n, **{k: modelo.config[k] for k in
                                   ("capas", "d", "cabezas", "contexto",
                                    "vocabulario")},
-                 letras=len(texto), tokens=len(tokens), pasos=hechos_antes,
+                 letras=letras, tokens=len(tokens), pasos=hechos_antes,
                  meta=META, meta_ciclo=CICLO_META, lote=LOTE * ACUMULAR,
                  motor="PyTorch", gpu=torch.cuda.get_device_name(0) if GPU else "CPU",
                  error_prueba=prueba_inicio)

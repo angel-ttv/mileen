@@ -27,9 +27,61 @@ sube_log() {
 if gcloud storage ls "gs://$CUBETA/PAUSA" > /dev/null 2>&1; then
   exit 0                                   # pausado: no hace nada ni anota
 fi
+
+# HORARIO (opcional): entrenar solo unas horas al día, en hora de Cancún.
+# El archivo gs://CUBETA/HORARIO tiene "hora_de_inicio horas", ej. "23 8"
+# = de 11 pm a 7 am. Fuera de ese horario el vigilante APAGA la GPU.
+#   Poner:   echo "23 8" | gcloud storage cp - gs://CUBETA/HORARIO
+#   Quitar (24/7 otra vez):  gcloud storage rm gs://CUBETA/HORARIO
+HORARIO=$(gcloud storage cat "gs://$CUBETA/HORARIO" 2>/dev/null)
+if [ -n "$HORARIO" ]; then
+  INICIO=$(echo "$HORARIO" | awk '{print $1+0}')
+  HORAS=$(echo "$HORARIO" | awk '{print $2+0}')
+  AHORA=$(TZ=America/Cancun date +%-H)
+  DESDE_INICIO=$(( (AHORA - INICIO + 24) % 24 ))
+  if [ "$DESDE_INICIO" -ge "$HORAS" ]; then
+    INFO=$(gcloud compute instances list --filter="name~^jarvis$" \
+      --format="value(zone.basename(),status)" 2>>"$LOG")
+    ZONA=$(echo "$INFO" | awk '{print $1}')
+    if [ "$(echo "$INFO" | awk '{print $2}')" = "RUNNING" ]; then
+      anota "⏰ Fuera de horario ($INICIO:00, $HORAS h). Apago a Jarvis."
+      # El cerebro se sube solo cada 10 minutos: se pierden máx. ~10 min.
+      gcloud compute instances stop jarvis --zone="$ZONA" >> "$LOG" 2>&1
+      sube_log
+    fi
+    exit 0
+  fi
+fi
 if gcloud storage ls "gs://$CUBETA/ultimo_error.log" > /dev/null 2>&1; then
   anota "🛑 Hay un ultimo_error.log: no prendo a Jarvis hasta que se arregle."
   sube_log; exit 0
+fi
+
+# GPUS (opcional): intercalar GPUs, una por día. El archivo gs://CUBETA/GPUS
+# tiene los tipos de máquina separados por espacio, ej.
+#   echo "a2-highgpu-1g a3-highgpu-1g" | gcloud storage cp - gs://CUBETA/GPUS
+#   (a2-highgpu-1g = A100 · a3-highgpu-1g = H100 · g2-standard-8 = L4)
+# Quitar (volver a la L4 de siempre):  gcloud storage rm gs://CUBETA/GPUS
+GPUS=$(gcloud storage cat "gs://$CUBETA/GPUS" 2>/dev/null)
+if [ -n "$GPUS" ]; then
+  set -- $GPUS
+  # El "día" es el del inicio del horario (de 11 pm a 7 am cuenta como uno).
+  DIA=$(TZ=America/Cancun date -d "-${DESDE_INICIO:-0} hours" +%j)
+  N=$(( (10#$DIA) % $# + 1 ))
+  DESEADO=${!N}
+  CANDIDATOS=""
+  for Z in us-central1-a us-central1-b us-central1-c us-central1-f; do
+    CANDIDATOS="$CANDIDATOS $Z:$DESEADO:"
+  done
+  export CANDIDATOS
+  INFO=$(gcloud compute instances list --filter="name~^jarvis$" \
+    --format="value(zone.basename(),machineType.basename())" 2>>"$LOG")
+  ZONA=$(echo "$INFO" | awk '{print $1}')
+  TIPO_ACTUAL=$(echo "$INFO" | awk '{print $2}')
+  if [ -n "$TIPO_ACTUAL" ] && [ "$TIPO_ACTUAL" != "$DESEADO" ]; then
+    anota "🔄 Hoy toca $DESEADO (había $TIPO_ACTUAL). Cambio la máquina."
+    gcloud compute instances delete jarvis --zone="$ZONA" --quiet >> "$LOG" 2>&1
+  fi
 fi
 
 INFO=$(gcloud compute instances list --filter="name~^jarvis$" \

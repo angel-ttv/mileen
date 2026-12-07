@@ -58,13 +58,20 @@ ZONA=""
 for C in $CANDIDATOS; do
   Z=${C%%:*}; RESTO=${C#*:}; TIPO=${RESTO%%:*}; ACEL=${RESTO#*:}
   EXTRA=""
+  FIN=STOP
   [ -n "$ACEL" ] && EXTRA="--accelerator=type=$ACEL,count=1"
-  echo "Probando $Z con ${ACEL:-L4}..."
+  # H100 (a3): pide red gVNIC y disco balanced; trae SSD local, así que si
+  # Google la quita se BORRA (el vigilante la vuelve a crear).
+  case "$TIPO" in
+    a3-*) EXTRA="--network-interface=nic-type=GVNIC --boot-disk-type=pd-balanced"
+          FIN=DELETE ;;
+  esac
+  echo "Probando $Z con ${ACEL:-$TIPO}..."
   if gcloud compute instances create jarvis \
     --zone="$Z" \
     --machine-type="$TIPO" $EXTRA \
     --provisioning-model=SPOT \
-    --instance-termination-action=STOP \
+    --instance-termination-action=$FIN \
     --maintenance-policy=TERMINATE \
     --image-project=deeplearning-platform-release \
     --image-family="$IMAGEN" \
