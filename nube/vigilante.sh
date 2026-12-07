@@ -28,8 +28,10 @@ sube_log() {
 # GPU termina uno (cada mañana): así el examen mide lo que aprendió anoche.
 # Se borra jarvis_bebe (lo que la página aprendía sola): lo aprobado ya va en
 # mis_textos y el Jarvis grande lo aprende en la ronda de pláticas.
+# Huella del archivo: los grandes (subidos en pedazos) no tienen md5, así
+# que usamos crc32c y, si tampoco hay, la fecha en que se subió.
 NUEVO=$(gcloud storage objects describe "gs://$CUBETA/jarvis/jarvis_platica.npz" \
-  --format="value(md5_hash)" 2>/dev/null)
+  --format="value(crc32c_hash,update_time)" 2>/dev/null | tr -s '[:space:]' ' ' | sed 's/ *$//')
 if [ -n "$NUEVO" ] && [ "$NUEVO" != "$(cat /opt/charla/platica_cargado.txt 2>/dev/null)" ]; then
   if gcloud storage cp "gs://$CUBETA/jarvis/jarvis_platica.npz" \
        /opt/charla/cerebro/jarvis_platica.tmp.npz >> "$LOG" 2>&1; then
