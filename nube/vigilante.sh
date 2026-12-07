@@ -24,6 +24,26 @@ sube_log() {
   gcloud storage cp "$LOG" "gs://$CUBETA/vigilante.log" > /dev/null 2>&1
 }
 
+# La página (esta máquina) carga el Jarvis que platica más nuevo cuando la
+# GPU termina uno (cada mañana): así el examen mide lo que aprendió anoche.
+# Se borra jarvis_bebe (lo que la página aprendía sola): lo aprobado ya va en
+# mis_textos y el Jarvis grande lo aprende en la ronda de pláticas.
+NUEVO=$(gcloud storage objects describe "gs://$CUBETA/jarvis/jarvis_platica.npz" \
+  --format="value(md5_hash)" 2>/dev/null)
+if [ -n "$NUEVO" ] && [ "$NUEVO" != "$(cat /opt/charla/platica_cargado.txt 2>/dev/null)" ]; then
+  if gcloud storage cp "gs://$CUBETA/jarvis/jarvis_platica.npz" \
+       /opt/charla/cerebro/jarvis_platica.tmp.npz >> "$LOG" 2>&1; then
+    systemctl stop jarvis-charla
+    mv /opt/charla/cerebro/jarvis_platica.tmp.npz /opt/charla/cerebro/jarvis_platica.npz
+    rm -f /opt/charla/cerebro/jarvis_bebe.npz
+    gcloud storage rm "gs://$CUBETA/charla/jarvis_bebe.npz" > /dev/null 2>&1
+    systemctl start jarvis-charla
+    echo "$NUEVO" > /opt/charla/platica_cargado.txt
+    anota "🗣️ La página ya usa el Jarvis que platica más nuevo."
+    sube_log
+  fi
+fi
+
 if gcloud storage ls "gs://$CUBETA/PAUSA" > /dev/null 2>&1; then
   exit 0                                   # pausado: no hace nada ni anota
 fi
@@ -50,6 +70,17 @@ if [ -n "$HORARIO" ]; then
       sube_log
     fi
     exit 0
+  fi
+  # Última hora de la noche: pedirle a la GPU una ronda de pláticas con el
+  # cerebro de esta noche (una vez por noche). En la mañana la página lo carga.
+  if [ "$DESDE_INICIO" -eq $(( HORAS - 1 )) ]; then
+    NOCHE=$(TZ=America/Cancun date -d "-${DESDE_INICIO} hours" +%F)
+    if [ "$(gcloud storage cat "gs://$CUBETA/PLATICA_NOCHE" 2>/dev/null)" != "$NOCHE" ]; then
+      echo 1 | gcloud storage cp - "gs://$CUBETA/jarvis/ENSENAR_A_PLATICAR" > /dev/null 2>&1
+      echo "$NOCHE" | gcloud storage cp - "gs://$CUBETA/PLATICA_NOCHE" > /dev/null 2>&1
+      anota "🗣️ Última hora de la noche: pido la ronda de pláticas."
+      sube_log
+    fi
   fi
 fi
 if gcloud storage ls "gs://$CUBETA/ultimo_error.log" > /dev/null 2>&1; then

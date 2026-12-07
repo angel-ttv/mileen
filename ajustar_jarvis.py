@@ -120,6 +120,27 @@ def ajustar(cargar, guardar, crear_optimizador, entrenar_ronda, pasos, lote):
     ruta_progreso = os.path.join(CARPETA, "progreso_platica.json")
 
     hechos_antes = 0
+    # Si el Jarvis grande (v0) avanzó desde la última vez, se vuelve a
+    # partir de él: así el que platica siempre trae lo último que aprendió
+    # leyendo. Las pláticas no se pierden: se le vuelven a enseñar todas.
+    base_pasos = None
+    try:
+        datos_base = np.load(ruta_base)
+        base_pasos = int(datos_base["pasos"]) if "pasos" in datos_base else None
+    except (OSError, ValueError):
+        pass
+    if os.path.exists(ruta) and base_pasos is not None:
+        try:
+            with open(ruta_progreso, encoding="utf-8") as f:
+                base_antes = json.load(f).get("base_pasos")
+        except (OSError, ValueError):
+            base_antes = None
+        if base_antes != base_pasos:
+            os.replace(ruta, ruta.replace(".npz", "_anterior.npz"))
+            if os.path.exists(ruta_progreso):
+                os.remove(ruta_progreso)
+            print(f"🔄 Jarvis v0 va en el paso {base_pasos:,} (el que platica "
+                  f"era del {base_antes}): parto otra vez del v0 nuevo.")
     if os.path.exists(ruta):
         modelo = cargar(ruta)
         if modelo.config["vocabulario"] != len(tok.vocabulario):
@@ -166,7 +187,7 @@ def ajustar(cargar, guardar, crear_optimizador, entrenar_ronda, pasos, lote):
         guardar(modelo, temporal)
         os.replace(temporal, ruta)
         with open(ruta_progreso + ".tmp", "w", encoding="utf-8") as f:
-            json.dump({"pasos_hechos": hechos}, f)
+            json.dump({"pasos_hechos": hechos, "base_pasos": base_pasos}, f)
         os.replace(ruta_progreso + ".tmp", ruta_progreso)
         print(f"--- {hechos:,} pasos · {time.time() - t0:.0f} s · "
               "💾 guardado · así contesta ahora:")
