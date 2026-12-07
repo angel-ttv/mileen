@@ -423,7 +423,14 @@ def lección(texto, tipo):
         tablero.poner_pendiente(texto, tipo)
 
 
-tablero.conectar(app, CARPETA, libreta, estado, aprobar)
+def contestar_examen(pregunta):
+    """Para el examen: Jarvis contesta solo con su cerebro (sin investigar,
+    sin libreta) y NO aprende nada de esto."""
+    with candado:
+        return responder(modelo, tok, f"Tú: {pregunta}\n", SALTOS, 0.2)
+
+
+tablero.conectar(app, CARPETA, libreta, estado, aprobar, contestar_examen)
 
 
 @app.post("/premiar")

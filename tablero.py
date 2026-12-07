@@ -24,6 +24,8 @@ import uuid
 
 from flask import Blueprint, jsonify, make_response, request
 
+import examen
+
 tablero = Blueprint("tablero", __name__)
 _candado = threading.Lock()
 _ctx = {}           # lo llena conectar(): carpeta, libreta, estado, aprobar
@@ -31,10 +33,11 @@ COOKIE = "jarvis_admin"
 CUBETA = os.environ.get("JARVIS_CUBETA", "gs://jarvis-cerebro-jarvis-516620")
 
 
-def conectar(app, carpeta, libreta, estado, aprobar):
-    """Une el tablero a la página. aprobar(texto) = que Jarvis lo aprenda."""
+def conectar(app, carpeta, libreta, estado, aprobar, contestar=None):
+    """Une el tablero a la página. aprobar(texto) = que Jarvis lo aprenda.
+    contestar(pregunta) = lo que Jarvis responde (para el examen)."""
     _ctx.update(carpeta=carpeta, libreta=libreta, estado=estado,
-                aprobar=aprobar,
+                aprobar=aprobar, contestar=contestar,
                 pendientes=os.path.join(carpeta, "pendientes.jsonl"))
     ruta = os.path.join(carpeta, "admin_clave.txt")
     if not os.path.exists(ruta):
@@ -198,6 +201,97 @@ def borrar_tema():
     return jsonify(ok=ok)
 
 
+# ---------- examen diario ----------
+
+_examen = {"corriendo": False, "avance": 0, "total": 0}
+
+
+def _ruta(nombre):
+    return os.path.join(_ctx["carpeta"], nombre)
+
+
+def _historia_examenes():
+    try:
+        with open(_ruta("examenes.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def _correr_examen(fijas, hoy):
+    preguntas = [(p, r, "fija") for p, r in fijas] + \
+                [(p, r, "hoy") for p, r in hoy]
+    _examen.update(corriendo=True, avance=0, total=len(preguntas))
+    detalle = []
+    try:
+        for p, r, tipo in preguntas:
+            try:
+                dijo = _ctx["contestar"](p)
+            except Exception as e:  # noqa: BLE001
+                dijo = f"(error: {e})"
+            detalle.append({"pregunta": p, "correcta": r, "jarvis": dijo,
+                            "bien": examen.calificar(dijo, r), "tipo": tipo})
+            _examen["avance"] += 1
+        cuenta = lambda t: [d for d in detalle if d["tipo"] == t]
+        bien = lambda ds: sum(d["bien"] for d in ds)
+        resultado = {"fecha": int(time.time()),
+                     "fijas": [bien(cuenta("fija")), len(cuenta("fija"))],
+                     "hoy": [bien(cuenta("hoy")), len(cuenta("hoy"))],
+                     "total": [bien(detalle), len(detalle)],
+                     "pasos": (_gpu.get("datos") or {}).get("pasos")}
+        historia = _historia_examenes()
+        historia.append(resultado)
+        with open(_ruta("examenes.json.tmp"), "w", encoding="utf-8") as f:
+            json.dump(historia[-365:], f, ensure_ascii=False)
+        os.replace(_ruta("examenes.json.tmp"), _ruta("examenes.json"))
+        with open(_ruta("examen_ultimo.json"), "w", encoding="utf-8") as f:
+            json.dump(detalle, f, ensure_ascii=False)
+    finally:
+        _examen["corriendo"] = False
+
+
+@tablero.post("/admin/examen")
+def examinar():
+    if not es_admin():
+        return jsonify(ok=False, error="sin llave"), 403
+    if not _ctx.get("contestar"):
+        return jsonify(ok=False, error="esta página no puede examinar")
+    if _examen["corriendo"]:
+        return jsonify(ok=False, error="ya hay un examen corriendo")
+    d = request.get_json(silent=True) or {}
+    if "fijas" in d:          # se guardan para los siguientes días
+        with open(_ruta("examen_fijo.txt"), "w", encoding="utf-8") as f:
+            f.write(str(d["fijas"]))
+    try:
+        fijas = examen.leer_preguntas(open(_ruta("examen_fijo.txt"),
+                                           encoding="utf-8").read())
+    except OSError:
+        fijas = []
+    hoy = examen.leer_preguntas(str(d.get("hoy", "")))
+    if not fijas and not hoy:
+        return jsonify(ok=False, error="no entendí ninguna pregunta "
+                       "(usa P: … / R: … o pregunta | respuesta)")
+    threading.Thread(target=_correr_examen, args=(fijas, hoy),
+                     daemon=True).start()
+    return jsonify(ok=True, total=len(fijas) + len(hoy))
+
+
+@tablero.get("/admin/examen")
+def ver_examen():
+    if not es_admin():
+        return jsonify(error="sin llave"), 403
+    try:
+        fijas = open(_ruta("examen_fijo.txt"), encoding="utf-8").read()
+    except OSError:
+        fijas = ""
+    try:
+        ultimo = json.load(open(_ruta("examen_ultimo.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        ultimo = []
+    return jsonify(estado=_examen, fijas=fijas, ultimo=ultimo,
+                   historia=_historia_examenes()[-60:])
+
+
 PAGINA = """<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -227,6 +321,15 @@ PAGINA = """<!DOCTYPE html>
 <div class="fila" id="numeros"></div>
 <section><h2>🖥️ Entrenamiento (GPU)</h2><div id="gpu" class="vacio">Cargando…</div></section>
 <section><h2>🧠 Cerebro de Jarvis</h2><div id="cerebro" class="vacio">Cargando…</div></section>
+<section><h2>📝 Examen diario</h2>
+ <div class="meta">Formato: <b>P:</b> pregunta / <b>R:</b> respuesta, o <b>pregunta | respuesta</b>.
+ Las fijas se guardan para todos los días. Estas preguntas NUNCA se usan para entrenarlo.</div>
+ <div class="meta" style="margin-top:8px">Preguntas fijas (tu regla para medir, ~20):</div>
+ <textarea id="fijas" rows="5" placeholder="P: ¿En qué estado está Cancún?&#10;R: Quintana Roo"></textarea>
+ <div class="meta">Preguntas de hoy (las de Muse, ~30):</div>
+ <textarea id="hoy" rows="6" placeholder="Pega aquí las preguntas de hoy"></textarea>
+ <button class="ok" id="examinar">📝 Examinar a Jarvis</button> <span id="examen_estado" class="meta"></span>
+ <div id="examen_res"></div></section>
 <section><h2>📥 Por revisar</h2>
  <div class="meta">Lo que enseñó la gente. ✅ = Jarvis lo aprende · ✏️ = lo corriges y lo aprende · 🗑️ = se borra.</div>
  <div id="pendientes"></div></section>
@@ -291,5 +394,29 @@ function cerebro(f){const c=document.getElementById('cerebro');c.innerHTML='';c.
   svg.append(pl);c.append(svg);
   c.append(el('div','De '+ys[0].toFixed(3)+' a '+ys[ys.length-1].toFixed(3)+' en las últimas '+h.length+' rondas','meta'));}
  else c.append(el('div','La gráfica del error aparece cuando la GPU termine sus siguientes rondas.','meta'));}
+function pct(a){return a&&a[1]?Math.round(100*a[0]/a[1]):0;}
+function linea(svg,ns,h,clave,color,W,H){const pts=h.map((x,i)=>[(h.length>1?i/(h.length-1):0)*W,H-4-pct(x[clave])/100*(H-8)]);
+ const pl=document.createElementNS(ns,'polyline');pl.setAttribute('points',pts.map(p=>p.join(',')).join(' '));pl.setAttribute('fill','none');
+ pl.setAttribute('stroke',color);pl.setAttribute('stroke-width','2');pl.setAttribute('vector-effect','non-scaling-stroke');svg.append(pl);}
+let examenTimer=null,fijasCargadas=false;
+async function cargarExamen(){const j=await (await fetch('/admin/examen')).json();
+ if(!fijasCargadas){document.getElementById('fijas').value=j.fijas||'';fijasCargadas=true;}
+ const est=document.getElementById('examen_estado');
+ if(j.estado.corriendo){est.textContent='Jarvis está contestando… '+j.estado.avance+' de '+j.estado.total;
+  if(!examenTimer)examenTimer=setInterval(cargarExamen,4000);return;}
+ if(examenTimer){clearInterval(examenTimer);examenTimer=null;}est.textContent='';
+ const r=document.getElementById('examen_res');r.innerHTML='';const h=j.historia||[];if(!h.length)return;
+ const u=h[h.length-1];const d=el('div',null,'datos');
+ [['Calificación de hoy',pct(u.total)+'% ('+u.total[0]+' de '+u.total[1]+')'],['Fijas (la regla)',u.fijas[1]?pct(u.fijas)+'% ('+u.fijas[0]+'/'+u.fijas[1]+')':'—'],
+  ['Nuevas de hoy',u.hoy[1]?pct(u.hoy)+'% ('+u.hoy[0]+'/'+u.hoy[1]+')':'—'],['Fecha',fecha(u.fecha)]].forEach(([a,b])=>d.append(el('span',a),el('span',b)));r.append(d);
+ if(h.length>1){r.append(el('div','📈 Calificación día por día (azul: total · verde: fijas):','meta'));
+  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 300 80');svg.setAttribute('preserveAspectRatio','none');
+  linea(svg,ns,h,'total','#38bdf8',300,80);linea(svg,ns,h,'fijas','#3fb950',300,80);r.append(svg);}
+ (j.ultimo||[]).forEach(x=>{const it=el('div',null,'item');it.append(el('div',(x.bien?'✅ ':'❌ ')+(x.tipo==='fija'?'[fija] ':'')+x.pregunta,'meta'),
+  el('div','Jarvis: '+x.jarvis),el('div','Correcta: '+x.correcta,'meta'));r.append(it);});}
+document.getElementById('examinar').onclick=async()=>{const est=document.getElementById('examen_estado');
+ const j=await post('/admin/examen',{fijas:document.getElementById('fijas').value,hoy:document.getElementById('hoy').value});
+ if(!j.ok){est.textContent='⚠️ '+(j.error||'no se pudo');return;}est.textContent='Empezando ('+j.total+' preguntas)…';cargarExamen();};
+cargarExamen();
 cargar();setInterval(cargar,60000);
 </script></body></html>"""
