@@ -33,7 +33,9 @@ ORACIONES = 2        # la respuesta: solo las primeras oraciones (el texto
 
 # Preguntas que piden un dato (no plática): "qué es", "quién fue", etc.
 _PREGUNTA = re.compile(
-    r"^\s*¿?\s*(investiga(?:r|me)?|busca(?:r|me)?|"
+    r"^\s*¿?\s*(?:oye|jarvis|dime|sabes)?[\s,]*"
+    r"(investiga(?:r|me)?|busca(?:r|me)?|cu[aá]les\s+son|"
+    r"de\s+qu[eé]\s+(?:est[aá]n?|es|son)\s+(?:hech|compuest|formad)\w*|"
     r"qu[eé]\s+(?:es|son|era|fue|significa|quiere decir)|"
     r"qui[eé]n(?:es)?\s+(?:es|son|era|fue|fueron|invent[oó]|cre[oó]|descubri[oó])|"
     r"cu[aá]ndo|d[oó]nde\s+(?:est[aá]|queda|es|naci[oó])|"
@@ -43,8 +45,9 @@ _PREGUNTA = re.compile(
 
 # Palabras de pregunta que se quitan para buscar solo el tema.
 _RELLENO = re.compile(
-    r"^\s*¿?\s*(?:oye|jarvis|por\s+favor|me\s+puedes|puedes|sabes)?[\s,]*"
-    r"(?:investiga(?:r|me)?|busca(?:r|me)?|"
+    r"^\s*¿?\s*(?:oye|jarvis|dime|por\s+favor|me\s+puedes|puedes|sabes)?[\s,]*"
+    r"(?:investiga(?:r|me)?|busca(?:r|me)?|cu[aá]les\s+son|"
+    r"de\s+qu[eé]\s+(?:est[aá]n?|es|son)\s+(?:hech|compuest|formad)\w*|"
     r"qu[eé]\s+(?:es|son|era|fue|significa|quiere decir)|"
     r"qui[eé]n(?:es)?\s+(?:es|son|era|fue|fueron|invent[oó]|cre[oó]|"
     r"descubri[oó]|escribi[oó]|pint[oó])|"
@@ -121,6 +124,23 @@ def es_pregunta(texto):
     """¿Esto pide un dato que hay que investigar?"""
     texto = texto or ""
     return bool(_PREGUNTA.search(texto)) and not _SOBRE_JARVIS.search(texto)
+
+
+_SEGUIR = re.compile(r"^\s*¿?\s*y\s+(?:(?:el|la|los|las|lo|un|una)\s+)?(.+?)[\s?!.]*$",
+                     re.IGNORECASE)
+
+
+def seguimiento(texto, pregunta_anterior):
+    """'¿Y las estrellas?' justo después de '¿De qué está compuesto el sol?'
+    -> 'estrellas' (sin el 'y las', que hacía que la Wikipedia encontrara
+    el canal de TV 'Las Estrellas').
+    None si no es una pregunta de seguimiento."""
+    m = _SEGUIR.match(texto or "")
+    if not m or not pregunta_anterior or not es_pregunta(pregunta_anterior) \
+            or _SOBRE_JARVIS.search(texto):
+        return None
+    return m.group(1).strip()       # también '¿Y quién inventó el foco?'
+
 
 
 def tema(texto):

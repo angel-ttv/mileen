@@ -32,7 +32,7 @@ from flask import Flask, Response, jsonify, request, send_from_directory
 import criar_jarvis
 from criar_jarvis import anotar, repasar, responder
 from gpt import GPT, AdamW
-from investigar import (Libreta, es_no, es_pregunta, es_si, es_tema,
+from investigar import (Libreta, es_no, es_pregunta, es_si, es_tema, seguimiento,
                         investigar, parecido)
 import tablero
 from tensor import EN_GPU
@@ -322,10 +322,16 @@ def hablar():
     ultima_de_jarvis = previa.rstrip("\n").rsplit("\n", 1)[-1]
     jarvis_pregunto = (ultima_de_jarvis.startswith("Jarvis:")
                        and ultima_de_jarvis.rstrip().endswith("?"))
+    mias = [l[4:].strip() for l in previa.splitlines() if l.startswith("Tú:")]
+    ultima_mia = mias[-1] if mias else ""
     pendiente = aclaraciones.pop(quien, None)   # (sugerencia, lo que escribió)
     if INVESTIGAR and pendiente and (es_si(texto) or es_no(texto)):
         # Contestó a "¿Te refieres a …?": sí -> la sugerencia; no -> lo suyo.
         consulta = pendiente[0] if es_si(texto) else pendiente[1]
+        hallado = libreta.buscar(consulta) or investigar(consulta)
+    elif INVESTIGAR and seguimiento(texto, ultima_mia):
+        # '¿Y las estrellas?' después de '¿De qué está compuesto el sol?'
+        consulta = seguimiento(texto, ultima_mia)
         hallado = libreta.buscar(consulta) or investigar(consulta)
     elif INVESTIGAR and (datos.get("investigar") or es_pregunta(texto)
                          or es_tema(texto, jarvis_pregunto)):
