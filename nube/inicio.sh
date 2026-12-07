@@ -150,7 +150,10 @@ while true; do
   gcloud storage cp "gs://$CUBETA/charla/mis_textos/investigado.txt" \
     "$CEREBRO/mis_textos/investigado.txt" > /dev/null 2>&1 || true
   # Lector automático: si ya releyó mucho su texto, baja texto nuevo.
-  "$PY" lector_automatico.py >> "$LOG" 2>&1 || true
+  # Mezcla: más Wikipedia (datos y cultura general) y menos web, con el mismo
+  # total (~2.3 GB) para no llenar la memoria al convertir a tokens.
+  JARVIS_MB_WIKI=${JARVIS_MB_WIKI:-1000} JARVIS_MB_NUEVOS=${JARVIS_MB_NUEVOS:-1300} \
+    "$PY" lector_automatico.py >> "$LOG" 2>&1 || true
   if [ "$MOTOR" = "pytorch" ]; then
     ENTRENADOR=jarvis_pt/entrenar.py
   else
