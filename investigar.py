@@ -46,14 +46,16 @@ _RELLENO = re.compile(
     r"^\s*¿?\s*(?:oye|jarvis|por\s+favor|me\s+puedes|puedes|sabes)?[\s,]*"
     r"(?:investiga(?:r|me)?|busca(?:r|me)?|"
     r"qu[eé]\s+(?:es|son|era|fue|significa|quiere decir)|"
-    r"qui[eé]n(?:es)?\s+(?:es|son|era|fue|fueron)|"
+    r"qui[eé]n(?:es)?\s+(?:es|son|era|fue|fueron|invent[oó]|cre[oó]|"
+    r"descubri[oó]|escribi[oó]|pint[oó])|"
     r"para\s+qu[eé]\s+sirve|cu[aá]l\s+es)?\s*(?:un|una|el|la|los|las|lo)?\s+",
     re.IGNORECASE)
 
 
 # Preguntas sobre Jarvis o sobre quien platica: esas las contesta él.
 _SOBRE_JARVIS = re.compile(
-    r"\b(jarvis|mileen|t[uú]|tu|tus|te|ti|eres|est[aá]s|yo|mi|mis|me)\b",
+    r"\b(jarvis|mileen|t[uú]|tu|tus|te|ti|eres|est[aá]s|yo|mi|mis|me|"
+    r"estoy|soy|tengo|quiero|puedo|cuenta|cuentas|contar|cuentame)\b",
     re.IGNORECASE)
 
 
@@ -123,7 +125,7 @@ def es_pregunta(texto):
 
 def tema(texto):
     """'¿Qué es Python?' -> 'Python'."""
-    t = (texto or "").strip()
+    t = re.sub(r"(?<=\w)[.,;:](?=\w)", " ", (texto or "").strip())
     t2 = _RELLENO.sub("", t, count=1)
     t = t2 if t2.strip() else t
     return t.strip(" ¿?¡!.,;:\"'").strip()
@@ -153,23 +155,40 @@ def _recortar(texto, maximo=MAX_RESPUESTA):
 def wikipedia(que):
     """Resumen del artículo de la Wikipedia en español que mejor coincide."""
     q = urllib.parse.urlencode({"action": "query", "list": "search",
-                                "srsearch": que, "srlimit": 1,
+                                "srsearch": que, "srlimit": 4,
                                 "format": "json"})
     hallados = _json("https://es.wikipedia.org/w/api.php?" + q)
     hallados = hallados.get("query", {}).get("search", [])
-    if not hallados:
-        return None
-    titulo = hallados[0]["title"]
-    resumen = _json("https://es.wikipedia.org/api/rest_v1/page/summary/"
-                    + urllib.parse.quote(titulo.replace(" ", "_")))
-    texto = (resumen.get("extract") or "").strip()
-    if len(texto) < 40 or resumen.get("type") == "disambiguation":
+    # La primera puede ser de desambiguación ("Newton puede referirse a…"):
+    # se prueba con las siguientes.
+    for h in hallados:
+        titulo = h["title"]
+        resumen = _json("https://es.wikipedia.org/api/rest_v1/page/summary/"
+                        + urllib.parse.quote(titulo.replace(" ", "_")))
+        texto = (resumen.get("extract") or "").strip()
+        if len(texto) >= 40 and resumen.get("type") != "disambiguation" \
+                and "puede referirse a" not in texto[:200]:
+            break
+    else:
         return None
     fuente = (resumen.get("content_urls", {}).get("desktop", {}).get("page")
               or "https://es.wikipedia.org/wiki/"
               + urllib.parse.quote(titulo.replace(" ", "_")))
     return {"respuesta": _recortar(texto), "fuente": fuente,
             "texto": f"{titulo}\n{texto}"}
+
+
+_ES = set("el la los las de del que en y es un una por con para se su al "
+          "como más fue son".split())
+_EN = set("the and of to is in for on with that was are by as from its".split())
+
+
+def en_espanol(texto):
+    """¿El texto está en español? (cuenta palabras comunes de cada idioma)."""
+    palabras = re.findall(r"[a-záéíóúñ]+", (texto or "").lower())
+    es = sum(w in _ES for w in palabras)
+    en = sum(w in _EN for w in palabras)
+    return es >= en
 
 
 def duckduckgo(que):
@@ -180,8 +199,9 @@ def duckduckgo(que):
         print("⚠️ Falta la librería ddgs:  pip install ddgs")
         return None
     resultados = list(DDGS(timeout=TIEMPO).text(que, region="mx-es",
-                                                max_results=3) or [])
-    resultados = [r for r in resultados if (r.get("body") or "").strip()]
+                                                max_results=6) or [])
+    resultados = [r for r in resultados if (r.get("body") or "").strip()
+                  and en_espanol(r["body"])]
     if not resultados:
         return None
     primero = resultados[0]
