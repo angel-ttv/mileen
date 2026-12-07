@@ -78,7 +78,7 @@ def responder(modelo, tok, historia, saltos, temperatura):
     t = modelo.config["contexto"]
     inicio = inicio[-max(t - 60, t // 2):]
     ids = modelo.generar(inicio, cuantos=60, temperatura=temperatura,
-                         parar_en=saltos)
+                         parar_en=saltos, castigo=1.3, sin_repetir=3)
     return tok.decodificar(ids[len(inicio):]).strip()
 
 

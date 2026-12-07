@@ -155,9 +155,13 @@ class GPT:
         return self.cabeza(self.norma(x)).datos[0, -1]
 
     def generar(self, inicio, cuantos=100, temperatura=0.8, top_k=40,
-                parar_en=None, azar=None):
+                parar_en=None, azar=None, castigo=1.0, sin_repetir=0):
+        """castigo > 1: le cuesta más repetir palabras que ya dijo.
+        sin_repetir = n: nunca repite el mismo pedazo de n tokens seguidos
+        (corta los ciclos tipo "el río Támesis y el río Támesis...")."""
         azar = azar or np.random.default_rng()
         tokens = list(inicio)
+        n_inicio = len(tokens)
         contexto = self.config["contexto"]
         cache = None
         # En fp16, _mm cambia su escala según el máximo de la entrada
@@ -177,9 +181,21 @@ class GPT:
                 cache = None
                 ventana = np.array([tokens[-contexto:]])
                 calif = a_cpu(self(ventana).datos)[0, -1] / temperatura
+            dichos = tokens[n_inicio:]
+            if castigo != 1.0 and dichos:
+                usados = np.unique(np.array(dichos))
+                c = calif[usados]
+                calif[usados] = np.where(c > 0, c / castigo, c * castigo)
+            if sin_repetir > 1 and len(dichos) >= sin_repetir - 1:
+                cola = tuple(dichos[-(sin_repetir - 1):])
+                for i in range(len(dichos) - sin_repetir + 1):
+                    if tuple(dichos[i:i + sin_repetir - 1]) == cola:
+                        calif[dichos[i + sin_repetir - 1]] = -np.inf
             if top_k:
                 corte = np.sort(calif)[-min(top_k, len(calif))]
                 calif = np.where(calif < corte, -np.inf, calif)
+            if not np.isfinite(calif.max()):
+                break
             p = np.exp(calif - calif.max())
             p /= p.sum()
             siguiente = int(azar.choice(len(p), p=p))
