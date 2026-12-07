@@ -106,6 +106,15 @@ if [ -n "$GPUS" ]; then
   DIA=$(TZ=America/Cancun date -d "-${DESDE_INICIO:-0} hours" +%j)
   N=$(( (10#$DIA) % $# + 1 ))
   DESEADO=${!N}
+  # Con precios (gs://CUBETA/PRECIOS, pesos por hora) y las GPUs ya medidas
+  # con este tamaño de Jarvis, se queda con la que da más tokens por peso.
+  # Mientras falte medir alguna, sigue turnando. Ver nube/elegir_gpu.py.
+  PRECIOS=$(gcloud storage cat "gs://$CUBETA/PRECIOS" 2>/dev/null)
+  if [ -n "$PRECIOS" ] && gcloud storage cp "gs://$CUBETA/jarvis/ficha.json" \
+       /tmp/ficha_gpu.json > /dev/null 2>&1; then
+    MEJOR=$(python3 "$DIR/elegir_gpu.py" /tmp/ficha_gpu.json "$GPUS" "$PRECIOS" 2>>"$LOG")
+    [ -n "$MEJOR" ] && DESEADO=$MEJOR
+  fi
   CANDIDATOS=""
   for Z in us-central1-a us-central1-b us-central1-c us-central1-f; do
     CANDIDATOS="$CANDIDATOS $Z:$DESEADO:"

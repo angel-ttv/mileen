@@ -47,6 +47,10 @@ CICLO_META = int(os.environ.get("JARVIS_CICLO_META", 3_000_000))
 CICLO_CALENTAR = int(os.environ.get("JARVIS_CICLO_CALENTAR", 1000))
 COMPILAR = GPU and os.environ.get("JARVIS_COMPILAR", "1") == "1"
 CALENTAR = ej.CALENTAR
+# Después de crecer, el optimizador nace sin memoria: con 300 pasos de subida
+# la pérdida brincó de 3.27 a 3.44 al pasar de 80 M a 335 M. Al crecer, la
+# tasa sube mucho más despacio.
+CALENTAR_CRECER = int(os.environ.get("JARVIS_CALENTAR_CRECER", 3000))
 PRUEBA = ej.PRUEBA
 INICIOS = ej.INICIOS
 
@@ -222,6 +226,14 @@ def _cubeta():
         return ""
 
 
+def _pasos_actuales():
+    ruta = os.path.join(CARPETA, "progreso.json")
+    try:
+        return int(json.load(open(ruta))["pasos_hechos"])
+    except (OSError, ValueError, KeyError):
+        return 0
+
+
 def crecer_si_lo_piden():
     """Orden de crecer: gs://CUBETA/jarvis/CRECER con, por ejemplo,
         --ancho 1024 --capas 24
@@ -259,6 +271,10 @@ def crecer_si_lo_piden():
     elif cubeta:
         subprocess.run(["gcloud", "storage", "mv", f"gs://{cubeta}/jarvis/CRECER",
                         f"gs://{cubeta}/CRECER_hecho"], capture_output=True)
+    # Se anota en qué paso creció para calentar despacio (aunque la máquina
+    # se apague a la mitad del calentamiento).
+    with open(os.path.join(CARPETA, "crecio.json"), "w") as f:
+        json.dump({"paso": _pasos_actuales()}, f)
     print("🌱 Listo: Jarvis creció sin olvidar. Sigo entrenando.", flush=True)
 
 
@@ -318,21 +334,30 @@ def main():
             modelo, optim, ruta_mileen):
         calentar = 0
         print("🧭 Optimizador: memoria pasada de Mileen a PyTorch")
-    if calentar:
+    inicio_calentar = hechos_antes
+    try:
+        crecio = json.load(open(os.path.join(CARPETA, "crecio.json")))["paso"]
+    except (OSError, ValueError, KeyError):
+        crecio = None
+    if crecio is not None and hechos_antes - crecio < CALENTAR_CRECER:
+        calentar, inicio_calentar = CALENTAR_CRECER, crecio
+        print(f"🌱 Recién crecido: la tasa sube despacio "
+              f"({hechos_antes - crecio:,} de {CALENTAR_CRECER:,} pasos)")
+    elif calentar:
         print(f"🧭 Optimizador: nuevo (sube la tasa suave {CALENTAR} pasos)")
 
     def tasa_fn(paso):
         if paso <= META or CICLO_META <= META:
             return tasa_coseno(paso, TASA, TASA / 10, META, calentar=calentar,
-                               inicio=hechos_antes)
+                               inicio=inicio_calentar)
         minima = TASA / 10
         p = paso - META
         avance = min(p / (CICLO_META - META), 1.0)
         tasa = minima + 0.5 * (CICLO_TASA - minima) * (1 + math.cos(math.pi * avance))
         if p < CICLO_CALENTAR:      # sube suave desde el mínimo, sin brincos
             tasa = minima + (tasa - minima) * p / CICLO_CALENTAR
-        if calentar and paso - hechos_antes < calentar:
-            tasa *= (paso - hechos_antes + 1) / calentar
+        if calentar and paso - inicio_calentar < calentar:
+            tasa *= (paso - inicio_calentar + 1) / calentar
         return tasa
 
     t = modelo.config["contexto"]
