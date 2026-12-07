@@ -41,6 +41,10 @@ if [ -n "$NUEVO" ] && [ "$NUEVO" != "$(cat /opt/charla/platica_cargado.txt 2>/de
     echo "$NUEVO" > /opt/charla/platica_cargado.txt
     anota "🗣️ La página ya usa el Jarvis que platica más nuevo."
     sube_log
+  else
+    rm -f /opt/charla/cerebro/jarvis_platica.tmp.npz
+    anota "⚠️ No pude bajar el Jarvis que platica nuevo (¿disco lleno?): $(df -h /opt/charla | tail -1 | awk '{print "libre " $4}')"
+    sube_log
   fi
 fi
 
