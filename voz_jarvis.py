@@ -32,7 +32,8 @@ from flask import Flask, Response, jsonify, request, send_from_directory
 import criar_jarvis
 from criar_jarvis import anotar, repasar, responder
 from gpt import GPT, AdamW
-from investigar import (Libreta, es_no, es_pregunta, es_si, es_tema, seguimiento,
+from investigar import (Libreta, es_fragmento, es_no, es_pregunta, es_si, es_tema,
+                        juntar_pedazos, seguimiento,
                         investigar, parecido)
 import tablero
 from tensor import EN_GPU
@@ -329,6 +330,10 @@ def hablar():
         # Contestó a "¿Te refieres a …?": sí -> la sugerencia; no -> lo suyo.
         consulta = pendiente[0] if es_si(texto) else pendiente[1]
         hallado = libreta.buscar(consulta) or investigar(consulta)
+    elif INVESTIGAR and juntar_pedazos(texto, ultima_mia):
+        # 'QUE NACIO PRIMERO' y luego 'EL HUEVO O LA GALLINA': una sola pregunta
+        consulta = juntar_pedazos(texto, ultima_mia)
+        hallado = libreta.buscar(consulta) or investigar(consulta)
     elif INVESTIGAR and seguimiento(texto, ultima_mia):
         # '¿Y las estrellas?' después de '¿De qué está compuesto el sol?'
         consulta = seguimiento(texto, ultima_mia)
@@ -352,7 +357,11 @@ def hablar():
                                  "Intenta en un momento.")
     try:
         historia = historias.pop(quien, "") + f"Tú: {texto}\n"
-        if aclarar:
+        if not re.search(r"\w", texto):
+            respuesta = "¿Qué me quieres preguntar? 🙂"
+        elif INVESTIGAR and not hallado and es_fragmento(texto):
+            respuesta = "Te escucho, ¿qué más? 🙂"
+        elif aclarar:
             respuesta = f"¿Te refieres a {aclarar}?"
         elif hallado:
             respuesta = hallado["respuesta"]

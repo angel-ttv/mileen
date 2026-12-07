@@ -81,11 +81,37 @@ def _plano(texto):
     return re.sub(r"[^a-z0-9ñ ]+", " ", t).split()
 
 
+_INTERROGATIVA = re.compile(
+    r"^\s*¿?\s*(qu[eé]|qui[eé]n(es)?|c[oó]mo|cu[aá]l(es)?|d[oó]nde|"
+    r"cu[aá]ndo|cu[aá]nt[oa]s?|por\s*qu[eé])\b", re.IGNORECASE)
+
+
+def es_fragmento(texto):
+    """'QUE NACIO PRIMERO' sin signo de pregunta: la gente a veces escribe la
+    pregunta en pedazos. Es el principio de una pregunta que va a seguir."""
+    texto = (texto or "").strip()
+    palabras = _plano(texto)
+    return (bool(_INTERROGATIVA.match(texto)) and "?" not in texto
+            and len(palabras) <= 4 and not es_pregunta(texto)
+            and not all(w in PLATICA for w in palabras)   # 'que onda', 'como estas'
+            and not _SOBRE_JARVIS.search(texto))
+
+
+def juntar_pedazos(texto, anterior):
+    """Si lo anterior era el principio de una pregunta, la pregunta completa:
+    'QUE NACIO PRIMERO' + 'EL HUEVO O LA GALLINA'. Si no, None."""
+    if anterior and es_fragmento(anterior) and len(_plano(texto)) <= 8:
+        return f"{anterior.strip()} {texto.strip()}"
+    return None
+
+
 def es_tema(texto, jarvis_pregunto=False):
     """'Python', 'fotosíntesis', 'Benito Juárez': un tema suelto (1 a 4
     palabras) que no es plática ni respuesta a algo que Jarvis preguntó."""
     palabras = _plano(texto)
     if not palabras or len(palabras) > 4 or jarvis_pregunto:
+        return False
+    if es_fragmento(texto):      # principio de pregunta, no un tema
         return False
     if _SOBRE_JARVIS.search(texto or ""):
         return False
