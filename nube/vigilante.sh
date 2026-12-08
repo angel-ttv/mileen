@@ -32,6 +32,19 @@ sube_log() {
 # que usamos crc32c y, si tampoco hay, la fecha en que se subió.
 NUEVO=$(gcloud storage objects describe "gs://$CUBETA/jarvis/jarvis_platica.npz" \
   --format="value(crc32c_hash,update_time)" 2>/dev/null | tr -s '[:space:]' ' ' | sed 's/ *$//')
+# Candado: la máquina de la página tiene 4 GB; un Jarvis de más de ~2 GB
+# (el de 1 B pesa ~5 GB) la tumbaría. Se queda con el que tiene.
+TAM=$(gcloud storage objects describe "gs://$CUBETA/jarvis/jarvis_platica.npz" \
+  --format="value(size)" 2>/dev/null)
+MAX_PAGINA=${MAX_PAGINA:-2200000000}
+if [ -n "$NUEVO" ] && [ "${TAM:-0}" -gt "$MAX_PAGINA" ] \
+   && [ "$NUEVO" != "$(cat /opt/charla/platica_grande.txt 2>/dev/null)" ]; then
+  anota "🐘 El Jarvis que platica nuevo pesa $((TAM / 1000000)) MB: no cabe en la página. Me quedo con el de antes."
+  echo "$NUEVO" > /opt/charla/platica_grande.txt
+  NUEVO=""
+elif [ "${TAM:-0}" -gt "$MAX_PAGINA" ]; then
+  NUEVO=""
+fi
 if [ -n "$NUEVO" ] && [ "$NUEVO" != "$(cat /opt/charla/platica_cargado.txt 2>/dev/null)" ]; then
   if gcloud storage cp "gs://$CUBETA/jarvis/jarvis_platica.npz" \
        /opt/charla/cerebro/jarvis_platica.tmp.npz >> "$LOG" 2>&1; then
