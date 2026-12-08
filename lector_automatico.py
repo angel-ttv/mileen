@@ -42,6 +42,27 @@ def leer_json(ruta, defecto):
         return defecto
 
 
+def leer_ya():
+    """¿Pidieron texto nuevo YA? Aviso gs://CUBETA/jarvis/LEER_YA (se borra
+    al usarlo). Se revisa aquí (y no en inicio.sh) porque este archivo se
+    vuelve a leer en cada vuelta, sin reiniciar la máquina."""
+    import subprocess
+    import urllib.request
+    try:
+        pedido = urllib.request.Request(
+            "http://metadata.google.internal/computeMetadata/v1/instance/attributes/cubeta",
+            headers={"Metadata-Flavor": "Google"})
+        cubeta = urllib.request.urlopen(pedido, timeout=3).read().decode().strip()
+        r = subprocess.run(["gcloud", "storage", "rm", f"gs://{cubeta}/jarvis/LEER_YA"],
+                           capture_output=True, timeout=60)
+    except Exception:                       # fuera de la nube: no hay aviso
+        return False
+    if r.returncode == 0:
+        print("📚 Me pediste texto nuevo ya: no espero a terminar de releer")
+        return True
+    return False
+
+
 def main():
     ruta_modelo = os.path.join(CARPETA, "jarvis_v0.npz")
     if not os.path.exists(ruta_modelo):
@@ -69,7 +90,7 @@ def main():
     veces = leidos / max(total, 1)
     print(f"📚 Lector: {total:,} tokens de texto · ya los leyó "
           f"{veces:.2f} veces (cambio a las {LECTURAS:g})")
-    if veces < LECTURAS:
+    if veces < LECTURAS and not leer_ya():
         return
 
     bajados = lector.get("mb_bajados", 0)
