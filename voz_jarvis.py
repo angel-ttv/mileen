@@ -29,6 +29,8 @@ from collections import OrderedDict
 
 from flask import Flask, Response, jsonify, request, send_from_directory
 
+from herramientas import estilo, usar as usar_herramienta
+
 import criar_jarvis
 from criar_jarvis import anotar, repasar, responder
 from gpt import GPT, AdamW
@@ -140,16 +142,16 @@ PAGINA = """<!DOCTYPE html>
 <link rel="icon" href="/estatico/icono-192.png">
 <link rel="apple-touch-icon" href="/estatico/icono-192.png">
 <style>
-  :root{--fondo:#070a10;--panel:#0f141d;--borde:#1e2633;--texto:#e8eef6;--suave:#8592a6;
+  :root{--fondo:#070a10;--panel:#0f141d;--panel2:#141b26;--borde:#1e2633;--texto:#e8eef6;--suave:#8592a6;
         --cian:#38bdf8;--azul:#0ea5e9;--hondo:#0369a1}
   *{box-sizing:border-box}
   html,body{height:100%}
   body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--texto);
        background:radial-gradient(1200px 600px at 50% -200px,#0c2a40 0%,var(--fondo) 60%);
        display:flex;flex-direction:column;height:100dvh;overflow:hidden}
-  button{font:inherit;color:inherit}
+  button,input,select{font:inherit;color:inherit}
   /* Arriba */
-  header{display:flex;align-items:center;gap:10px;padding:12px 16px;padding-top:max(12px,env(safe-area-inset-top));
+  header{display:flex;align-items:center;gap:10px;padding:12px 14px;padding-top:max(12px,env(safe-area-inset-top));
          border-bottom:1px solid var(--borde);background:#070a10cc;backdrop-filter:blur(10px)}
   .orbe{width:34px;height:34px;border-radius:50%;flex:none;
         background:radial-gradient(circle at 35% 30%,#bae6fd,var(--cian) 35%,var(--hondo) 75%);
@@ -158,82 +160,137 @@ PAGINA = """<!DOCTYPE html>
   @keyframes latir{50%{box-shadow:0 0 34px #38bdf8cc;transform:scale(1.06)}}
   .nombre{font-weight:650;letter-spacing:.18em;font-size:15px}
   .sub{font-size:12px;color:var(--suave)}
-  .acciones{margin-left:auto;display:flex;gap:6px}
-  .icono{width:38px;height:38px;border-radius:12px;border:1px solid var(--borde);background:var(--panel);
-         cursor:pointer;font-size:17px;display:grid;place-items:center;text-decoration:none}
+  .icono{width:40px;height:40px;border-radius:12px;border:1px solid var(--borde);background:var(--panel);
+         cursor:pointer;font-size:18px;display:grid;place-items:center;flex:none}
   .icono:active{transform:scale(.94)}
+  /* Menú que se desliza */
+  #velo{position:fixed;inset:0;background:#000a;opacity:0;pointer-events:none;transition:opacity .25s;z-index:10}
+  #velo.ver{opacity:1;pointer-events:auto}
+  #menu{position:fixed;top:0;bottom:0;left:0;width:min(310px,84vw);background:var(--panel);border-right:1px solid var(--borde);
+        transform:translateX(-102%);transition:transform .28s cubic-bezier(.2,.8,.2,1);z-index:11;display:flex;flex-direction:column;
+        padding:max(14px,env(safe-area-inset-top)) 12px max(14px,env(safe-area-inset-bottom))}
+  #menu.ver{transform:none}
+  .marca{display:flex;align-items:center;gap:10px;padding:4px 6px 14px}
+  .opcion{display:flex;align-items:center;gap:12px;width:100%;padding:11px 12px;border:none;background:none;
+          border-radius:12px;cursor:pointer;text-align:left;font-size:15px;text-decoration:none}
+  .opcion:hover,.opcion.activa{background:var(--panel2)}
+  a.opcion{color:var(--texto)}
+  .opcion.grande{background:linear-gradient(135deg,#0c4a6e,#0b2a40);border:1px solid #1e4a66;margin-bottom:8px}
+  #historial{flex:1;overflow-y:auto;margin:4px 0;border-top:1px solid var(--borde);border-bottom:1px solid var(--borde);padding:6px 0}
+  .grupo{font-size:11px;color:var(--suave);text-transform:uppercase;letter-spacing:.08em;padding:10px 12px 4px}
+  .chatitem{display:flex;align-items:center}
+  .chatitem .opcion{font-size:14px;padding:9px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+  .chatitem .quitar{border:none;background:none;color:var(--suave);cursor:pointer;padding:8px;opacity:.6}
+  .vacio{color:var(--suave);font-size:13px;padding:10px 12px}
+  /* Ajustes */
+  #ajustes{position:fixed;inset:auto 0 0 0;max-height:88dvh;overflow-y:auto;background:var(--panel);border-top:1px solid var(--borde);
+           border-radius:22px 22px 0 0;transform:translateY(105%);transition:transform .28s cubic-bezier(.2,.8,.2,1);z-index:12;
+           padding:16px 18px max(18px,env(safe-area-inset-bottom))}
+  #ajustes.ver{transform:none}
+  @media(min-width:700px){#ajustes{left:50%;right:auto;width:560px;margin-left:-280px}}
+  .agarre{width:42px;height:5px;border-radius:9px;background:#2a3445;margin:0 auto 12px}
+  #ajustes h3{margin:0 0 4px;font-size:18px}
+  .nota{color:var(--suave);font-size:12.5px;margin:0 0 14px;line-height:1.4}
+  .campo{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--borde)}
+  .campo b{font-weight:550;font-size:15px;display:block}
+  .campo small{color:var(--suave);font-size:12px}
+  .campo input[type=text]{width:150px;padding:9px 11px;border-radius:10px;border:1px solid var(--borde);background:var(--fondo)}
+  .segmento{display:flex;background:var(--fondo);border:1px solid var(--borde);border-radius:11px;padding:3px;flex:none}
+  .segmento button{border:none;background:none;padding:7px 11px;border-radius:8px;cursor:pointer;font-size:13.5px;color:var(--suave)}
+  .segmento button.si{background:var(--panel2);color:var(--texto);box-shadow:0 0 0 1px #2b5d7d}
+  .switch{width:50px;height:30px;border-radius:99px;border:none;background:#2a3445;position:relative;cursor:pointer;flex:none;transition:background .2s}
+  .switch::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:transform .2s}
+  .switch.si{background:var(--azul)}.switch.si::after{transform:translateX(20px)}
+  input[type=range]{width:130px;accent-color:var(--cian)}
+  .peligro{margin-top:16px;width:100%;padding:11px;border-radius:12px;border:1px solid #5b1f1f;background:#2a0f0f;color:#fca5a5;cursor:pointer}
+  .listo{margin-top:10px;width:100%;padding:12px;border-radius:12px;border:none;background:linear-gradient(135deg,var(--cian),var(--hondo));color:#fff;cursor:pointer;font-weight:600}
   /* Plática */
-  main{flex:1;overflow-y:auto;padding:18px 14px 8px;scroll-behavior:smooth}
+  main{flex:1;overflow-y:auto;padding:18px 14px 8px}
   #chat{max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
   .fila{display:flex;gap:10px;align-items:flex-end;animation:entrar .25s ease-out}
   @keyframes entrar{from{opacity:0;transform:translateY(6px)}}
   .fila.tu{justify-content:flex-end}
   .fila .orbe{width:26px;height:26px;box-shadow:0 0 10px #38bdf855}
-  .msg{padding:11px 15px;border-radius:18px;max-width:82%;line-height:1.45;font-size:15.5px;
-       white-space:pre-wrap;overflow-wrap:anywhere}
+  .msg{padding:11px 15px;border-radius:18px;max-width:82%;line-height:1.45;font-size:15.5px;white-space:pre-wrap;overflow-wrap:anywhere}
   .tu .msg{background:linear-gradient(135deg,var(--azul),var(--hondo));border-bottom-right-radius:6px}
   .jarvis .msg{background:var(--panel);border:1px solid var(--borde);border-bottom-left-radius:6px}
   .fuente{display:inline-flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:var(--suave);
           border:1px solid var(--borde);border-radius:999px;padding:3px 10px;white-space:nowrap}
   .fuente a{color:#7dd3fc;text-decoration:none}
-  .botones{display:flex;gap:6px;margin-top:8px}
-  .botones button{border:1px solid var(--borde);background:#0a0e15;border-radius:999px;padding:4px 11px;
-                  cursor:pointer;font-size:13px;color:var(--suave)}
-  .puntos span{display:inline-block;width:7px;height:7px;margin:0 2px;border-radius:50%;background:var(--suave);
-               animation:brinco 1s infinite}
+  .botones{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+  .botones button{border:1px solid var(--borde);background:#0a0e15;border-radius:999px;padding:4px 11px;cursor:pointer;font-size:13px;color:var(--suave)}
+  .puntos span{display:inline-block;width:7px;height:7px;margin:0 2px;border-radius:50%;background:var(--suave);animation:brinco 1s infinite}
   .puntos span:nth-child(2){animation-delay:.15s}.puntos span:nth-child(3){animation-delay:.3s}
   @keyframes brinco{0%,60%,100%{opacity:.3;transform:none}30%{opacity:1;transform:translateY(-4px)}}
   /* Bienvenida */
-  #hola{max-width:720px;margin:6vh auto 0;text-align:center;padding:0 8px}
+  #hola{max-width:720px;margin:5vh auto 0;text-align:center;padding:0 8px}
   #hola .orbe{width:86px;height:86px;margin:0 auto 18px;box-shadow:0 0 60px #38bdf866;animation:latir 3s ease-in-out infinite}
   #hola h2{margin:0 0 6px;font-size:24px;font-weight:650}
   #hola p{margin:0 0 20px;color:var(--suave);font-size:14px}
   .ideas{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px}
-  .ideas button{text-align:left;padding:12px 14px;border-radius:14px;border:1px solid var(--borde);
-                background:var(--panel);cursor:pointer;font-size:14px}
-  .ideas button:hover{border-color:#2b5d7d}
+  .ideas button{text-align:left;padding:12px 14px;border-radius:14px;border:1px solid var(--borde);background:var(--panel);cursor:pointer;font-size:14px}
   .ideas small{display:block;color:var(--suave);font-size:12px;margin-top:2px}
   /* Abajo */
-  footer{padding:8px 12px;padding-bottom:max(10px,env(safe-area-inset-bottom));
-         background:linear-gradient(transparent,var(--fondo) 30%)}
+  footer{padding:8px 12px;padding-bottom:max(10px,env(safe-area-inset-bottom))}
   #estado{max-width:720px;margin:0 auto 6px;font-size:12px;color:var(--suave);min-height:16px;text-align:center}
-  form{max-width:720px;margin:0 auto;display:flex;align-items:flex-end;gap:6px;padding:6px;
-       border:1px solid var(--borde);border-radius:22px;background:var(--panel)}
+  form{max-width:720px;margin:0 auto;display:flex;align-items:flex-end;gap:6px;padding:6px;border:1px solid var(--borde);border-radius:22px;background:var(--panel)}
   form:focus-within{border-color:#2b5d7d;box-shadow:0 0 0 3px #38bdf81a}
-  textarea{flex:1;min-width:0;resize:none;border:none;outline:none;background:transparent;color:var(--texto);
-           font:inherit;font-size:16px;padding:9px 8px;max-height:140px;line-height:1.35}
-  .boton{width:40px;height:40px;border-radius:50%;border:none;cursor:pointer;flex:none;
-         display:grid;place-items:center;font-size:17px;background:transparent}
+  textarea{flex:1;min-width:0;resize:none;border:none;outline:none;background:transparent;color:var(--texto);font:inherit;font-size:16px;padding:9px 8px;max-height:140px;line-height:1.35}
+  .boton{width:40px;height:40px;border-radius:50%;border:none;cursor:pointer;flex:none;display:grid;place-items:center;font-size:17px;background:transparent}
   #buscar.activo{background:#0c4a6e;box-shadow:inset 0 0 0 1px var(--cian)}
   #mic.oyendo{background:#7f1d1d;animation:latir 1s infinite}
   #enviar{background:linear-gradient(135deg,var(--cian),var(--hondo));color:#fff}
   #enviar:disabled{opacity:.35}
   .aviso{max-width:720px;margin:6px auto 0;font-size:11px;color:#5b6678;text-align:center}
-  #toast{position:fixed;left:50%;top:70px;transform:translateX(-50%);background:#0f2a3c;border:1px solid #1e4a66;
-         padding:8px 14px;border-radius:12px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none}
+  #toast{position:fixed;left:50%;top:74px;transform:translateX(-50%);background:#0f2a3c;border:1px solid #1e4a66;z-index:20;
+         padding:8px 14px;border-radius:12px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw;text-align:center}
   #toast.ver{opacity:1}
 </style></head><body>
 <header>
+  <button class="icono" id="abrirMenu" title="Menú">☰</button>
   <div class="orbe" id="orbe"></div>
-  <div><div class="nombre">JARVIS</div><div class="sub" id="lecciones">IA hecha desde cero en México</div></div>
-  <div class="acciones">
-    <button class="icono" id="voz" title="Leer respuestas en voz alta">🔊</button>
-    <button class="icono" id="ensenar" title="Enséñale algo">📚</button>
-    <button class="icono" id="instalar" title="Instalar app" style="display:none">📲</button>
-    <a class="icono" id="donar" target="_blank" rel="noopener" title="Apoyar a Jarvis" style="display:none">💛</a>
-    <button class="icono" id="nuevo" title="Nueva plática">✨</button>
-  </div>
+  <div style="min-width:0"><div class="nombre">JARVIS</div><div class="sub" id="lecciones">IA hecha desde cero en México</div></div>
+  <button class="icono" id="nuevoArriba" title="Nueva plática" style="margin-left:auto">✨</button>
 </header>
+
+<div id="velo"></div>
+<nav id="menu">
+  <div class="marca"><div class="orbe"></div><div><div class="nombre">JARVIS</div><div class="sub">Tu IA en español</div></div></div>
+  <button class="opcion grande" id="nuevo">✨ Nueva plática</button>
+  <div id="historial"></div>
+  <button class="opcion" id="ensenar">📚 Enséñale algo</button>
+  <button class="opcion" id="instalar" style="display:none">📲 Instalar app</button>
+  <a class="opcion" id="donar" target="_blank" rel="noopener" style="display:none">💛 Apoyar a Jarvis</a>
+  <button class="opcion" id="abrirAjustes">⚙️ Ajustes</button>
+</nav>
+
+<section id="ajustes">
+  <div class="agarre"></div>
+  <h3>⚙️ Ajustes</h3>
+  <p class="nota">Cambian cómo te contesta Jarvis. Se guardan solo en este celular.</p>
+  <div class="campo"><div><b>Tu nombre</b><small>Para saludarte</small></div><input type="text" id="aNombre" maxlength="30" placeholder="Ej. Ángel"></div>
+  <div class="campo"><div><b>Tono</b><small>Cómo te habla</small></div>
+    <div class="segmento" data-clave="tono"><button data-v="casual">😎 Casual</button><button data-v="formal">👔 Formal</button></div></div>
+  <div class="campo"><div><b>Respuestas</b><small>Cortas = una sola frase</small></div>
+    <div class="segmento" data-clave="largo"><button data-v="corto">Cortas</button><button data-v="completo">Completas</button></div></div>
+  <div class="campo"><div><b>Emojis</b><small>Que use caritas 🙂</small></div><button class="switch" data-clave="emojis"></button></div>
+  <div class="campo"><div><b>🔊 Leer en voz alta</b><small>Jarvis dice sus respuestas</small></div><button class="switch" data-clave="voz"></button></div>
+  <div class="campo"><div><b>Velocidad de la voz</b><small id="velTxt">1.0×</small></div><input type="range" id="aVel" min="0.7" max="1.5" step="0.1"></div>
+  <div class="campo"><div><b>📍 Ubicación</b><small>Para «¿dónde estoy?» y el clima. No se guarda ni se aprende.</small></div><button class="switch" data-clave="ubicacion"></button></div>
+  <button class="peligro" id="borrarTodo">🗑️ Borrar todas mis pláticas</button>
+  <button class="listo" id="cerrarAjustes">Listo</button>
+</section>
+
 <main id="main">
   <div id="hola">
     <div class="orbe"></div>
-    <h2>Hola, soy Jarvis</h2>
+    <h2 id="saludo">Hola, soy Jarvis</h2>
     <p>Pregúntame lo que quieras. Si no lo sé, lo investigo.</p>
     <div class="ideas">
       <button data-q="¿Cuál es la capital de Japón?">¿Cuál es la capital de Japón?<small>Datos rápidos</small></button>
+      <button data-q="¿Va a llover hoy?">¿Va a llover hoy?<small>Clima</small></button>
+      <button data-q="¿Cuánto es 15% de 1,200?">¿Cuánto es 15% de 1,200?<small>Calculadora</small></button>
       <button data-q="¿Qué es la fotosíntesis?">¿Qué es la fotosíntesis?<small>Ciencia</small></button>
-      <button data-q="¿Quién fue Benito Juárez?">¿Quién fue Benito Juárez?<small>Historia</small></button>
-      <button data-q="Hola Jarvis, ¿cómo estás?">Hola Jarvis, ¿cómo estás?<small>Platicar</small></button>
     </div>
   </div>
   <div id="chat"></div>
@@ -250,67 +307,132 @@ PAGINA = """<!DOCTYPE html>
 </footer>
 <div id="toast"></div>
 <script>
-let quien=null;try{quien=localStorage.getItem('jarvis_quien');}catch(e){}
-if(!quien){quien=Math.random().toString(36).slice(2)+Date.now().toString(36);try{localStorage.setItem('jarvis_quien',quien);}catch(e){}}
-let hablar=true;try{hablar=localStorage.getItem('jarvis_voz')!=='0';}catch(e){}
 const $=id=>document.getElementById(id);
+function leer(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v);}catch(e){return d;}}
+function guardar(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
+let base=null;try{base=localStorage.getItem('jarvis_quien');}catch(e){}
+if(!base){base=Math.random().toString(36).slice(2)+Date.now().toString(36);try{localStorage.setItem('jarvis_quien',base);}catch(e){}}
+const ajustes=Object.assign({nombre:'',tono:'casual',largo:'completo',emojis:true,voz:true,velocidad:1,ubicacion:false},leer('jarvis_ajustes',{}));
+let chats=leer('jarvis_chats',[]),actual=null;
 const chat=$('chat'),main=$('main'),estado=$('estado'),mic=$('mic'),t=$('t'),orbe=$('orbe');
-let investigarSig=false,ocupado=false;
-function avisar(txt){const x=$('toast');x.textContent=txt;x.classList.add('ver');clearTimeout(avisar.r);avisar.r=setTimeout(()=>x.classList.remove('ver'),2600);}
+let investigarSig=false,ocupado=false,coords=null;
+
+function avisar(txt){const x=$('toast');x.textContent=txt;x.classList.add('ver');clearTimeout(avisar.r);avisar.r=setTimeout(()=>x.classList.remove('ver'),2800);}
 function abajo(){main.scrollTop=main.scrollHeight;}
-function pintarVoz(){$('voz').textContent=hablar?'🔊':'🔇';}
-pintarVoz();
+function quien(){return (base+'-'+(actual?actual.id:'x')).slice(0,64);}
 function post(ruta,datos){return fetch(ruta+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(datos)});}
-function fila(quienEs){$('hola').style.display='none';const f=document.createElement('div');f.className='fila '+quienEs;
-  if(quienEs==='jarvis'){const o=document.createElement('div');o.className='orbe';f.append(o);}
-  const m=document.createElement('div');m.className='msg';f.append(m);chat.append(f);return m;}
-function burbuja(txt,quienEs,fuente,deLibreta){const m=fila(quienEs);m.textContent=txt;
-  if(fuente){const s=document.createElement('div');const f=document.createElement('span');f.className='fuente';
-    f.append(deLibreta?'📒 Ya lo sabía ·':'🔎 Lo investigué ·');const a=document.createElement('a');a.href=fuente;a.target='_blank';a.rel='noopener';
+
+/* ---------- Historial (solo en este celular) ---------- */
+function guardarChats(){chats=chats.slice(0,60);guardar('jarvis_chats',chats);}
+function chatNuevo(){actual=null;chat.innerHTML='';$('hola').style.display='';pintarHistorial();}
+function asegurarChat(primerTexto){if(actual)return;
+  actual={id:Date.now().toString(36),titulo:primerTexto.slice(0,48),t:Date.now(),m:[]};chats.unshift(actual);guardarChats();pintarHistorial();}
+function anotarMsg(rol,txt,fuente,libreta){if(!actual)return;actual.m.push([rol,txt,fuente||null,!!libreta]);actual.t=Date.now();
+  chats=[actual].concat(chats.filter(c=>c.id!==actual.id));guardarChats();}
+function grupoDe(ts){const d=new Date(ts),h=new Date();h.setHours(0,0,0,0);
+  if(d>=h)return 'Hoy';if(d>=h-864e5)return 'Ayer';if(d>=h-6*864e5)return 'Esta semana';return 'Antes';}
+function pintarHistorial(){const h=$('historial');h.innerHTML='';
+  if(!chats.length){h.append(el('div','Aquí aparecen tus pláticas','vacio'));return;}
+  let g=null;chats.forEach(c=>{const gg=grupoDe(c.t);if(gg!==g){g=gg;h.append(el('div',g,'grupo'));}
+    const fila=el('div',null,'chatitem');const b=el('button',c.titulo||'Plática','opcion'+(actual&&actual.id===c.id?' activa':''));
+    b.onclick=()=>{abrirChat(c.id);cerrarMenu();};
+    const q=el('button','✕','quitar');q.title='Borrar';q.onclick=e=>{e.stopPropagation();if(!confirm('¿Borrar esta plática?'))return;
+      chats=chats.filter(x=>x.id!==c.id);guardarChats();if(actual&&actual.id===c.id)chatNuevo();else pintarHistorial();};
+    fila.append(b,q);h.append(fila);});}
+function abrirChat(id){const c=chats.find(x=>x.id===id);if(!c)return;actual=c;chat.innerHTML='';
+  c.m.forEach(([rol,txt,f,l])=>burbuja(txt,rol,f,l,true));pintarHistorial();abajo();}
+
+/* ---------- Mensajes ---------- */
+function el(tag,txt,clase){const e=document.createElement(tag);if(txt!=null)e.textContent=txt;if(clase)e.className=clase;return e;}
+function fila(rol){$('hola').style.display='none';const f=el('div',null,'fila '+rol);
+  if(rol==='jarvis')f.append(el('div',null,'orbe'));const m=el('div',null,'msg');f.append(m);chat.append(f);return m;}
+function burbuja(txt,rol,fuente,deLibreta,viejo){const m=fila(rol);m.textContent=txt;
+  if(fuente){const s=el('div');const f=el('span',null,'fuente');
+    f.append(deLibreta?'📒 Ya lo sabía ·':'🔎 Fuente ·');const a=el('a');a.href=fuente;a.target='_blank';a.rel='noopener';
     try{a.textContent=new URL(fuente).hostname.replace('www.','');}catch(e){a.textContent='fuente';}f.append(a);s.append(f);m.append(s);}
-  if(quienEs==='jarvis'&&txt&&txt!=='…'){document.querySelectorAll('.botones').forEach(b=>b.remove());
-    const b=document.createElement('div');b.className='botones';
-    const bien=document.createElement('button');bien.textContent='👍 Bien';
-    const asi=document.createElement('button');asi.textContent='✏️ Corregir';
-    bien.onclick=async()=>{b.remove();avisar('⭐ ¡Premiado! Va a repetir más eso.');await post('/premiar',{quien});};
-    asi.onclick=async()=>{const c=prompt('¿Qué debió contestar Jarvis?');if(!c||!c.trim())return;b.remove();
-      m.textContent=c.trim();avisar('✏️ Corregido: va a aprender la respuesta buena.');await post('/corregir',{quien,texto:c});};
-    b.append(bien,asi);m.append(b);}
+  if(rol==='jarvis'&&txt&&txt!=='…'){const b=el('div',null,'botones');
+    const copiar=el('button','📋');copiar.title='Copiar';copiar.onclick=()=>{try{navigator.clipboard.writeText(txt);avisar('📋 Copiado');}catch(e){}};
+    const compartir=el('button','📤');compartir.title='Compartir';compartir.onclick=()=>{const u=location.origin+'/';
+      const texto='Jarvis (IA hecha desde cero en México) dice: «'+txt+'»';
+      if(navigator.share)navigator.share({text:texto,url:u}).catch(()=>{});else{try{navigator.clipboard.writeText(texto+' '+u);avisar('📋 Copiado para compartir');}catch(e){}}};
+    if(!viejo){document.querySelectorAll('.botones .aprende').forEach(x=>x.remove());
+      const bien=el('button','👍','aprende');bien.title='Bien';const asi=el('button','✏️ Corregir','aprende');
+      bien.onclick=async()=>{b.querySelectorAll('.aprende').forEach(x=>x.remove());avisar('⭐ ¡Premiado! Va a repetir más eso.');await post('/premiar',{quien:quien()});};
+      asi.onclick=async()=>{const c=prompt('¿Qué debió contestar Jarvis?');if(!c||!c.trim())return;b.querySelectorAll('.aprende').forEach(x=>x.remove());
+        m.firstChild.textContent=c.trim();avisar('✏️ Corregido: va a aprender la respuesta buena.');await post('/corregir',{quien:quien(),texto:c});};
+      b.append(bien,asi);}
+    b.append(copiar,compartir);m.append(b);}
   abajo();return m;}
-function decir(txt){if(!hablar)return;try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(txt);u.lang='es-MX';
-  const v=speechSynthesis.getVoices().find(v=>v.lang.startsWith('es'));if(v)u.voice=v;speechSynthesis.speak(u);}catch(e){}}
+function decir(txt){if(!ajustes.voz)return;try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(txt.replace(/[\\u{1F300}-\\u{1FAFF}☀-➿]/gu,''));
+  u.lang='es-MX';u.rate=ajustes.velocidad||1;const v=speechSynthesis.getVoices().find(v=>v.lang.startsWith('es'));if(v)u.voice=v;speechSynthesis.speak(u);}catch(e){}}
+function contexto(){const c={hora:(()=>{const d=new Date(),o=-d.getTimezoneOffset(),s=o>=0?'+':'-',p=n=>String(Math.floor(Math.abs(n))).padStart(2,'0');
+  return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds())+s+p(o/60)+':'+p(o%60);})()};
+  if(ajustes.ubicacion&&coords){c.lat=coords[0];c.lon=coords[1];}return c;}
 async function enviar(txt,investigar){txt=(txt||'').trim();if(!txt||ocupado)return;ocupado=true;
-  burbuja(txt,'tu');t.value='';crecer();
+  asegurarChat(txt);burbuja(txt,'tu',null,null,true);anotarMsg('tu',txt);t.value='';crecer();
   const espera=fila('jarvis');espera.innerHTML='<span class="puntos"><span></span><span></span><span></span></span>';abajo();
   orbe.classList.add('pensando');estado.textContent=investigar?'🔎 Investigando…':'';
-  try{const r=await post('/hablar',{texto:txt,quien,investigar:!!investigar});const j=await r.json();
-    espera.parentNode.remove();burbuja(j.respuesta||'…','jarvis',j.fuente,j.libreta);decir(j.respuesta);estado.textContent='';}
+  try{const r=await post('/hablar',{texto:txt,quien:quien(),investigar:!!investigar,contexto:contexto(),
+      ajustes:{nombre:ajustes.nombre,tono:ajustes.tono,largo:ajustes.largo,emojis:ajustes.emojis}});const j=await r.json();
+    espera.parentNode.remove();const resp=j.respuesta||'…';burbuja(resp,'jarvis',j.fuente,j.libreta);anotarMsg('jarvis',resp,j.fuente,j.libreta);decir(resp);estado.textContent='';}
   catch(e){espera.parentNode.remove();estado.textContent='No pude hablar con Jarvis. Intenta otra vez en un momento.';}
   orbe.classList.remove('pensando');ocupado=false;
   investigarSig=false;$('buscar').classList.remove('activo');t.placeholder='Escríbele a Jarvis…';}
 function crecer(){t.style.height='auto';t.style.height=Math.min(t.scrollHeight,140)+'px';$('enviar').disabled=!t.value.trim();}
 t.addEventListener('input',crecer);
-t.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();enviar(t.value,investigarSig);}});
+t.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!('ontouchstart' in window)){e.preventDefault();enviar(t.value,investigarSig);}});
 $('f').onsubmit=e=>{e.preventDefault();enviar(t.value,investigarSig);};
 $('buscar').onclick=()=>{investigarSig=!investigarSig;$('buscar').classList.toggle('activo',investigarSig);
   t.placeholder=investigarSig?'¿Qué quieres que investigue?':'Escríbele a Jarvis…';t.focus();};
 document.querySelectorAll('.ideas button').forEach(b=>b.onclick=()=>enviar(b.dataset.q));
-$('voz').onclick=()=>{hablar=!hablar;try{localStorage.setItem('jarvis_voz',hablar?'1':'0');}catch(e){}
-  if(!hablar)try{speechSynthesis.cancel();}catch(e){}pintarVoz();avisar(hablar?'🔊 Leo las respuestas en voz alta':'🔇 Ya no leo en voz alta');};
-$('nuevo').onclick=async()=>{await post('/nuevo',{quien});chat.innerHTML='';$('hola').style.display='';avisar('✨ Nueva plática');};
+
+/* ---------- Menú ---------- */
+function abrirMenu(){pintarHistorial();$('menu').classList.add('ver');$('velo').classList.add('ver');}
+function cerrarMenu(){$('menu').classList.remove('ver');if(!$('ajustes').classList.contains('ver'))$('velo').classList.remove('ver');}
+$('abrirMenu').onclick=abrirMenu;
+$('velo').onclick=()=>{cerrarMenu();cerrarAjustes();};
+let toque=null;document.addEventListener('touchstart',e=>{toque=[e.touches[0].clientX,e.touches[0].clientY];},{passive:true});
+document.addEventListener('touchend',e=>{if(!toque)return;const dx=e.changedTouches[0].clientX-toque[0],dy=Math.abs(e.changedTouches[0].clientY-toque[1]);
+  if(dy<60){if(toque[0]<30&&dx>70)abrirMenu();else if(dx<-70&&$('menu').classList.contains('ver'))cerrarMenu();}toque=null;},{passive:true});
+async function nueva(){if(actual)await post('/nuevo',{quien:quien()}).catch(()=>{});chatNuevo();cerrarMenu();}
+$('nuevo').onclick=nueva;$('nuevoArriba').onclick=nueva;
+$('ensenar').onclick=async()=>{cerrarMenu();
+  const p=prompt('📚 ¿Qué le preguntarían a Jarvis? (ej. ¿Qué es un taller mecánico?)');if(!p||!p.trim())return;
+  const r=prompt('¿Y qué debería contestar?');if(!r||!r.trim())return;
+  try{const x=await post('/ensenar',{quien:quien(),pregunta:p,respuesta:r});const j=await x.json();
+    avisar(j.ok?'📚 ¡Gracias! Lo revisan y Jarvis lo aprende.':'No se pudo guardar, intenta otra vez.');cargarEstado();}
+  catch(e){avisar('No se pudo guardar, intenta otra vez.');}};
 async function cargarEstado(){try{const r=await fetch('/estado'+location.search);const j=await r.json();
   $('lecciones').textContent='La gente le ha enseñado '+j.lecciones.toLocaleString('es-MX')+(j.lecciones===1?' cosa':' cosas');
   if(j.donar){const d=$('donar');d.href=j.donar;d.style.display='';}}catch(e){}}
 cargarEstado();
-$('ensenar').onclick=async()=>{
-  const p=prompt('📚 ¿Qué le preguntarían a Jarvis? (ej. ¿Qué es un taller mecánico?)');if(!p||!p.trim())return;
-  const r=prompt('¿Y qué debería contestar?');if(!r||!r.trim())return;
-  try{const x=await post('/ensenar',{quien,pregunta:p,respuesta:r});const j=await x.json();
-    avisar(j.ok?'📚 ¡Gracias! Lo revisan y Jarvis lo aprende.':'No se pudo guardar, intenta otra vez.');cargarEstado();}
-  catch(e){avisar('No se pudo guardar, intenta otra vez.');}};
 let instalar=null;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();instalar=e;$('instalar').style.display='';});
 $('instalar').onclick=async()=>{if(!instalar)return;instalar.prompt();await instalar.userChoice;instalar=null;$('instalar').style.display='none';};
 if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(()=>{});}
+
+/* ---------- Ajustes ---------- */
+function pintarAjustes(){$('aNombre').value=ajustes.nombre||'';$('aVel').value=ajustes.velocidad||1;$('velTxt').textContent=(+ajustes.velocidad||1).toFixed(1)+'×';
+  document.querySelectorAll('.segmento').forEach(s=>s.querySelectorAll('button').forEach(b=>b.classList.toggle('si',ajustes[s.dataset.clave]===b.dataset.v)));
+  document.querySelectorAll('.switch').forEach(s=>s.classList.toggle('si',!!ajustes[s.dataset.clave]));
+  $('saludo').textContent=ajustes.nombre?'Hola, '+ajustes.nombre+'. Soy Jarvis':'Hola, soy Jarvis';}
+function guardarAjustes(){guardar('jarvis_ajustes',ajustes);pintarAjustes();}
+$('abrirAjustes').onclick=()=>{cerrarMenu();pintarAjustes();$('ajustes').classList.add('ver');$('velo').classList.add('ver');};
+function cerrarAjustes(){$('ajustes').classList.remove('ver');if(!$('menu').classList.contains('ver'))$('velo').classList.remove('ver');}
+$('cerrarAjustes').onclick=cerrarAjustes;
+$('aNombre').oninput=e=>{ajustes.nombre=e.target.value.trim();guardarAjustes();};
+$('aVel').oninput=e=>{ajustes.velocidad=+e.target.value;guardarAjustes();};
+document.querySelectorAll('.segmento button').forEach(b=>b.onclick=()=>{ajustes[b.parentNode.dataset.clave]=b.dataset.v;guardarAjustes();});
+document.querySelectorAll('.switch').forEach(s=>s.onclick=()=>{const k=s.dataset.clave;ajustes[k]=!ajustes[k];
+  if(k==='voz'&&!ajustes.voz)try{speechSynthesis.cancel();}catch(e){}
+  if(k==='ubicacion'&&ajustes.ubicacion)pedirUbicacion(true);if(k==='ubicacion'&&!ajustes.ubicacion)coords=null;guardarAjustes();});
+$('borrarTodo').onclick=()=>{if(!confirm('¿Borrar todas tus pláticas de este celular?'))return;chats=[];guardarChats();chatNuevo();avisar('🗑️ Listo, se borraron');};
+function pedirUbicacion(avisarUsuario){if(!navigator.geolocation){if(avisarUsuario)avisar('Este navegador no da ubicación');ajustes.ubicacion=false;guardarAjustes();return;}
+  navigator.geolocation.getCurrentPosition(p=>{coords=[+p.coords.latitude.toFixed(3),+p.coords.longitude.toFixed(3)];if(avisarUsuario)avisar('📍 Ubicación lista');},
+    ()=>{if(avisarUsuario){avisar('No me diste permiso de ubicación');ajustes.ubicacion=false;guardarAjustes();}},{maximumAge:600000,timeout:8000});}
+if(ajustes.ubicacion){pedirUbicacion(false);setInterval(()=>pedirUbicacion(false),600000);}
+pintarAjustes();pintarHistorial();
+
+/* ---------- Voz ---------- */
 const Rec=window.SpeechRecognition||window.webkitSpeechRecognition;
 if(!Rec){mic.style.display='none';}
 else{const rec=new Rec();rec.lang='es-MX';rec.interimResults=false;
@@ -400,7 +522,27 @@ def maestro():
 
 @app.post("/hablar")
 def hablar():
+    """Contesta y luego aplica los ajustes de la persona (tono, largo,
+    emojis, su nombre). Los ajustes solo cambian lo que VE, no lo que Jarvis
+    aprende."""
     datos = request.get_json(silent=True) or {}
+    ajustes = datos.get("ajustes") if isinstance(datos.get("ajustes"), dict) else {}
+    texto = str(datos.get("texto", "")).strip()[:MAX_TEXTO]
+    # 🕐🧮📍🌤️ Herramientas: datos exactos del momento. No se guardan en la
+    # plática ni se aprenden (la ubicación y la hora son de la persona).
+    contexto = datos.get("contexto") if isinstance(datos.get("contexto"), dict) else {}
+    usada = usar_herramienta(texto, contexto) if texto else None
+    if usada:
+        return jsonify(respuesta=estilo(usada["respuesta"], ajustes),
+                       fuente=usada["fuente"], herramienta=usada["herramienta"])
+    resp = _hablar(datos)
+    j = resp.get_json(silent=True) or {}
+    if j.get("respuesta"):
+        j["respuesta"] = estilo(j["respuesta"], ajustes)
+    return jsonify(j)
+
+
+def _hablar(datos):
     texto = str(datos.get("texto", "")).strip()[:MAX_TEXTO]
     quien = str(datos.get("quien", "anonimo"))[:64]
     if not texto:
