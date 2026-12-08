@@ -327,7 +327,7 @@ function guardarChats(){chats=chats.slice(0,60);guardar('jarvis_chats',chats);}
 function chatNuevo(){actual=null;chat.innerHTML='';$('hola').style.display='';pintarHistorial();}
 function asegurarChat(primerTexto){if(actual)return;
   actual={id:Date.now().toString(36),titulo:primerTexto.slice(0,48),t:Date.now(),m:[]};chats.unshift(actual);guardarChats();pintarHistorial();}
-function anotarMsg(rol,txt,fuente,libreta){if(!actual)return;actual.m.push([rol,txt,fuente||null,!!libreta]);actual.t=Date.now();
+function anotarMsg(rol,txt,fuente,libreta,herr){if(!actual)return;actual.m.push([rol,txt,fuente||null,!!libreta,herr||null]);actual.t=Date.now();
   chats=[actual].concat(chats.filter(c=>c.id!==actual.id));guardarChats();}
 function grupoDe(ts){const d=new Date(ts),h=new Date();h.setHours(0,0,0,0);
   if(d>=h)return 'Hoy';if(d>=h-864e5)return 'Ayer';if(d>=h-6*864e5)return 'Esta semana';return 'Antes';}
@@ -368,13 +368,15 @@ function decir(txt){if(!ajustes.voz)return;try{speechSynthesis.cancel();const u=
 function contexto(){const c={hora:(()=>{const d=new Date(),o=-d.getTimezoneOffset(),s=o>=0?'+':'-',p=n=>String(Math.floor(Math.abs(n))).padStart(2,'0');
   return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds())+s+p(o/60)+':'+p(o%60);})()};
   if(ajustes.ubicacion&&coords){c.lat=coords[0];c.lon=coords[1];}return c;}
+/* Lo último de la plática (sin hora/ubicación/clima): así Jarvis recuerda aunque el servidor se reinicie. */
+function previos(){const m=actual?actual.m:[],out=[];for(let i=0;i<m.length;i++){if(m[i][4]||(m[i][0]==='tu'&&m[i+1]&&m[i+1][4]))continue;out.push([m[i][0],m[i][1]]);}return out.slice(-10);}
 async function enviar(txt,investigar){txt=(txt||'').trim();if(!txt||ocupado)return;ocupado=true;
-  asegurarChat(txt);burbuja(txt,'tu',null,null,true);anotarMsg('tu',txt);t.value='';crecer();
+  asegurarChat(txt);const antes=previos();burbuja(txt,'tu',null,null,true);anotarMsg('tu',txt);t.value='';crecer();
   const espera=fila('jarvis');espera.innerHTML='<span class="puntos"><span></span><span></span><span></span></span>';abajo();
   orbe.classList.add('pensando');estado.textContent=investigar?'🔎 Investigando…':'';
-  try{const r=await post('/hablar',{texto:txt,quien:quien(),investigar:!!investigar,contexto:contexto(),
+  try{const r=await post('/hablar',{texto:txt,quien:quien(),investigar:!!investigar,contexto:contexto(),previos:antes,
       ajustes:{nombre:ajustes.nombre,tono:ajustes.tono,largo:ajustes.largo,emojis:ajustes.emojis}});const j=await r.json();
-    espera.parentNode.remove();const resp=j.respuesta||'…';burbuja(resp,'jarvis',j.fuente,j.libreta);anotarMsg('jarvis',resp,j.fuente,j.libreta);decir(resp);estado.textContent='';}
+    espera.parentNode.remove();const resp=j.respuesta||'…';burbuja(resp,'jarvis',j.fuente,j.libreta);anotarMsg('jarvis',resp,j.fuente,j.libreta,j.herramienta);decir(resp);estado.textContent='';}
   catch(e){espera.parentNode.remove();estado.textContent='No pude hablar con Jarvis. Intenta otra vez en un momento.';}
   orbe.classList.remove('pensando');ocupado=false;
   investigarSig=false;$('buscar').classList.remove('activo');t.placeholder='Escríbele a Jarvis…';}
@@ -498,10 +500,44 @@ def ver_estado():
 
 
 def cerrar(quien):
-    """Anota la plática de una persona y la olvida (ya quedó en el archivo)."""
+    """Anota la plática de una persona y la olvida (ya quedó en el archivo).
+    Si la plática se recuperó del celular, solo anota lo nuevo (lo de antes ya
+    se había anotado)."""
     historia = historias.pop(quien, "")
-    if historia:
+    ya = sembradas.pop(quien, 0)
+    historia = historia[ya:] if ya <= len(historia) else historia
+    if historia.strip():
         anotar(PLATICAS, historia + "\n")
+
+
+# Memoria entre visitas: el celular guarda la plática y, si el servidor ya la
+# olvidó (se reinició o pasó mucho tiempo), la manda para que Jarvis recuerde
+# de qué hablaban. sembradas[quien] = cuántas letras vinieron del celular.
+sembradas = {}
+# Herramienta que se quedó esperando un dato: "¿de qué ciudad?" -> "Cancún".
+esperando = {}
+
+
+def _limpia_turno(texto):
+    texto = " ".join(str(texto or "").split())[:600]
+    return texto.replace("Tú:", "Tú -").replace("Jarvis:", "Jarvis -")
+
+
+def recordar(quien, previos):
+    """Siembra la plática que manda el celular si el servidor no la tiene."""
+    if quien in historias or not isinstance(previos, list):
+        return
+    lineas = []
+    for turno in previos[-10:]:
+        if not (isinstance(turno, (list, tuple)) and len(turno) >= 2):
+            continue
+        rol, texto = turno[0], _limpia_turno(turno[1])
+        if texto and rol in ("tu", "jarvis"):
+            lineas.append(f"{'Tú' if rol == 'tu' else 'Jarvis'}: {texto}")
+    if lineas:
+        historia = ("\n".join(lineas) + "\n")[-6000:]
+        historias[quien] = historia
+        sembradas[quien] = len(historia)
 
 
 def maestro():
@@ -528,10 +564,19 @@ def hablar():
     datos = request.get_json(silent=True) or {}
     ajustes = datos.get("ajustes") if isinstance(datos.get("ajustes"), dict) else {}
     texto = str(datos.get("texto", "")).strip()[:MAX_TEXTO]
+    quien = str(datos.get("quien", "anonimo"))[:64]
+    recordar(quien, datos.get("previos"))
     # 🕐🧮📍🌤️ Herramientas: datos exactos del momento. No se guardan en la
     # plática ni se aprenden (la ubicación y la hora son de la persona).
     contexto = datos.get("contexto") if isinstance(datos.get("contexto"), dict) else {}
     usada = usar_herramienta(texto, contexto) if texto else None
+    falta = esperando.pop(quien, None)
+    if not usada and falta == "ciudad" and texto and len(texto.split()) <= 4:
+        # Jarvis preguntó "¿de qué ciudad?" y le contestaron "Cancún".
+        ciudad = texto.strip(" ¿?¡!.").title() if texto.islower() else texto.strip(" ¿?¡!.")
+        usada = usar_herramienta(f"clima en {ciudad}", contexto)
+    if usada and usada.get("falta"):
+        esperando[quien] = usada["falta"]
     if usada:
         return jsonify(respuesta=estilo(usada["respuesta"], ajustes),
                        fuente=usada["fuente"], herramienta=usada["herramienta"])

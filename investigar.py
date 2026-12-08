@@ -161,11 +161,23 @@ def seguimiento(texto, pregunta_anterior):
     -> 'estrellas' (sin el 'y las', que hacía que la Wikipedia encontrara
     el canal de TV 'Las Estrellas').
     None si no es una pregunta de seguimiento."""
+    if not pregunta_anterior or not es_pregunta(pregunta_anterior) \
+            or _SOBRE_JARVIS.search(texto or ""):
+        return None
+    # '¿Y su población?' / '¿Cuál es su capital?' después de '¿Qué es
+    # Cancún?' -> 'población de Cancún' (el "su" es lo de antes).
+    m = _SU.search(texto or "")
+    if m:
+        anterior = tema(pregunta_anterior)
+        if anterior and len(anterior.split()) <= 5:
+            return f"{m.group(1).strip()} de {anterior}"
     m = _SEGUIR.match(texto or "")
-    if not m or not pregunta_anterior or not es_pregunta(pregunta_anterior) \
-            or _SOBRE_JARVIS.search(texto):
+    if not m:
         return None
     return m.group(1).strip()       # también '¿Y quién inventó el foco?'
+
+
+_SU = re.compile(r"\bsus?\s+([a-záéíóúüñ]+(?:\s+[a-záéíóúüñ]+)?)\s*[?!.]*\s*$", re.IGNORECASE)
 
 
 

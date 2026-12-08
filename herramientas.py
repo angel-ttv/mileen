@@ -257,7 +257,10 @@ def usar(texto, ctx=None):
     except Exception:                           # internet caído: que no truene
         respuesta, fuente = "No pude consultar eso ahorita, intenta en un momento.", None
     if respuesta:
-        return {"respuesta": respuesta, "herramienta": "lugar", "fuente": fuente}
+        usada = {"respuesta": respuesta, "herramienta": "lugar", "fuente": fuente}
+        if respuesta.startswith("Dime de qué ciudad"):
+            usada["falta"] = "ciudad"         # la siguiente respuesta es la ciudad
+        return usada
     respuesta = calculadora(plano)
     if respuesta:
         return {"respuesta": respuesta, "herramienta": "calculadora", "fuente": None}
