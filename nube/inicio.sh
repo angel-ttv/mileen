@@ -143,10 +143,37 @@ ensenar_a_platicar() {
   fi
 }
 
+# ¿Pediste comparar con SmolLM2? (gs://CUBETA/jarvis/COMPARAR)
+# El aviso trae qué cerebro comparar, ej.: echo respaldo_335M.npz | ... COMPARAR
+# Corre en una carpeta aparte (no toca el entrenamiento) y sube el resultado
+# a gs://CUBETA/jarvis/comparacion_smollm.json y comparacion_smollm.log.
+comparar_si_lo_piden() {
+  local CUAL
+  CUAL=$(gcloud storage cat "gs://$CUBETA/jarvis/COMPARAR" 2>/dev/null | tr -d '[:space:]')
+  [ -n "$CUAL" ] || return 0
+  gcloud storage rm "gs://$CUBETA/jarvis/COMPARAR" >> "$LOG" 2>&1
+  echo "=== 📏 Comparando $CUAL con SmolLM2: $(date) ===" >> "$LOG"
+  local DIR=$CASA/comparar
+  rm -rf "$DIR"; mkdir -p "$DIR"
+  if gcloud storage cp "gs://$CUBETA/jarvis/$CUAL" "$DIR/jarvis_v0.npz" >> "$LOG" 2>&1 \
+     && cp "$CEREBRO/tokenizador.json" "$DIR/"; then
+    "$PY" -m pip install -q datasets transformers >> "$LOG" 2>&1
+    JARVIS_CARPETA="$DIR" "$PY" comparar_smollm.py --docs 300 > "$DIR/comparacion_smollm.log" 2>&1
+    tail -5 "$DIR/comparacion_smollm.log" >> "$LOG"
+    gcloud storage cp "$DIR/comparacion_smollm.log" "gs://$CUBETA/jarvis/" >> "$LOG" 2>&1
+    [ -f "$DIR/comparacion_smollm.json" ] && \
+      gcloud storage cp "$DIR/comparacion_smollm.json" "gs://$CUBETA/jarvis/" >> "$LOG" 2>&1
+  else
+    echo "=== ⚠️ No encontré gs://$CUBETA/jarvis/$CUAL para comparar ===" >> "$LOG"
+  fi
+  rm -rf "$DIR"
+}
+
 while true; do
   # Código nuevo de GitHub en cada vuelta (sin reiniciar la máquina).
   git -C "$CASA/mileen" pull -q >> "$LOG" 2>&1 || true
   ensenar_a_platicar
+  comparar_si_lo_piden
   # Lo que Jarvis investigó en la página (Wikipedia/DuckDuckGo): lo lee aquí.
   mkdir -p "$CEREBRO/mis_textos"
   gcloud storage cp "gs://$CUBETA/charla/mis_textos/investigado.txt" \
