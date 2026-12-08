@@ -147,12 +147,12 @@ def info_gpu():
         pass
     # Inglés: MB de texto en inglés que ya bajó (por leer + ya leído).
     mb_en = 0
-    for linea in _gcloud("storage", "du", "-s",
-                         f"{CUBETA}/jarvis/libros/web_en*",
-                         f"{CUBETA}/jarvis/leidos/web_en*").splitlines():
-        partes = linea.split()
-        if partes and partes[0].isdigit():
-            mb_en += int(partes[0]) // 1_000_000
+    for donde in ("libros", "leidos"):     # por separado: si uno no existe, falla
+        for linea in _gcloud("storage", "du", "-s",
+                             f"{CUBETA}/jarvis/{donde}/web_en*").splitlines():
+            partes = linea.split()
+            if partes and partes[0].isdigit():
+                mb_en += int(partes[0]) // 1_000_000
     ficha["ingles_mb"] = mb_en
     ficha["ingles_meta_mb"] = INGLES_META_MB
     ficha["pasos"] = pasos if pasos is not None else ficha.get("pasos")
