@@ -59,7 +59,108 @@ def escribir(ruta, platicas):
     os.replace(ruta + ".tmp", ruta)
 
 
+# v3: pláticas escritas por PERSONAS (no traducidas por máquina), con
+# respuestas más completas (2-4 frases) y de varias vueltas.
+HUMANAS = os.path.join(CARPETA, "platicas", "humanas_es_v3.txt")
+MAX_HUMANA = 1200       # letras por respuesta de Jarvis (la mitad de oasst2 pasa)
+MAX_PLATICA = 2000      # letras por plática (~500 piezas: cabe en el contexto de 512)
+
+
+def una_linea(texto):
+    """Jarvis termina su turno en el salto de línea: todo va en una línea.
+    Las listas ("1. …\n2. …") quedan como "1. … 2. …"."""
+    texto = re.sub(r"[*#`_]+", "", str(texto or ""))       # sin markdown
+    return " ".join(texto.split())
+
+
+def hilos_oasst():
+    """OpenAssistant oasst2 (Apache 2.0): pláticas reales en español escritas
+    y calificadas por voluntarios. Se queda con la MEJOR respuesta (rank 0) de
+    cada turno y arma la plática desde el principio."""
+    from datasets import load_dataset
+    filas = load_dataset("OpenAssistant/oasst2", split="train")
+    por_id, hijos = {}, {}
+    for f in filas:
+        if f["lang"] != "es" or f["deleted"] or f["review_result"] is False:
+            continue
+        por_id[f["message_id"]] = f
+        hijos.setdefault(f["parent_id"], []).append(f["message_id"])
+    platicas = []
+    for mid, f in por_id.items():
+        # Una plática por cada respuesta "hoja" buena: de ahí sube a la raíz.
+        if f["role"] != "assistant" or f["rank"] not in (0, None):
+            continue
+        if any(por_id[h]["role"] == "prompter" for h in hijos.get(mid, [])
+               if h in por_id and hijos.get(h)):
+            continue                     # no es la última vuelta: la arma otra
+        cadena, actual, ok = [], f, True
+        while actual is not None:
+            if actual["role"] == "assistant" and actual["rank"] not in (0, None):
+                ok = False
+                break
+            cadena.append(actual)
+            actual = por_id.get(actual["parent_id"])
+        if not ok or cadena[-1]["role"] != "prompter":
+            continue
+        cadena.reverse()
+        vueltas = []
+        for m in cadena:
+            texto = una_linea(m["text"])
+            if not texto or "Tú:" in texto or "Jarvis:" in texto:
+                vueltas = []
+                break
+            if m["role"] == "assistant" and len(texto) > MAX_HUMANA:
+                break                     # respuesta muy larga: corta ahí
+            quien = "Jarvis" if m["role"] == "assistant" else "Tú"
+            vueltas.append(f"{quien}: {texto}")
+        # Que termine en Jarvis y quepa en su memoria (quita vueltas viejas).
+        while vueltas and not vueltas[-1].startswith("Jarvis:"):
+            vueltas.pop()
+        while vueltas and len("\n".join(vueltas)) > MAX_PLATICA:
+            vueltas = vueltas[2:]
+        if len(vueltas) >= 2 and vueltas[0].startswith("Tú:"):
+            platicas.append("\n".join(vueltas))
+    return platicas
+
+
+def pares_aya():
+    """Aya (Cohere, Apache 2.0): preguntas y respuestas escritas por personas
+    en español."""
+    from datasets import load_dataset
+    filas = load_dataset("CohereLabs/aya_dataset", split="train")
+    pares = []
+    for f in filas:
+        if f["language_code"] != "spa":
+            continue
+        pregunta, respuesta = una_linea(f["inputs"]), una_linea(f["targets"])
+        if (not pregunta or not respuesta or len(pregunta) > MAX_PREGUNTA
+                or len(respuesta) > MAX_HUMANA or es_tarea(pregunta, respuesta)
+                or "Tú:" in pregunta + respuesta or "Jarvis:" in pregunta + respuesta):
+            continue
+        pares.append(f"Tú: {pregunta}\nJarvis: {respuesta}")
+    return pares
+
+
+def bajar_humanas():
+    if os.path.exists(HUMANAS):
+        print(f"Ya tengo las pláticas humanas: {HUMANAS}")
+        return
+    platicas = []
+    for nombre, fuente in (("OpenAssistant", hilos_oasst), ("Aya", pares_aya)):
+        try:
+            nuevas = fuente()
+            print(f"✅ {len(nuevas):,} pláticas de {nombre}")
+            platicas += nuevas
+        except Exception as e:            # que una fuente caída no frene todo
+            print(f"⚠️ No pude bajar {nombre}: {e}")
+    if platicas:
+        random.Random(0).shuffle(platicas)
+        escribir(HUMANAS, platicas * 2)   # pesan doble: son las mejores
+        print(f"✅ {len(platicas):,} pláticas humanas en {HUMANAS}")
+
+
 def main():
+    bajar_humanas()
     if os.path.exists(VIEJO):
         os.remove(VIEJO)
         print("🗑️ Borré alpaca_es.txt (v1, con tareas de escuela)")

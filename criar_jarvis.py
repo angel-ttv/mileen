@@ -71,13 +71,18 @@ def repasar(modelo, tok, optim, texto, pasos):
              pesos=pesos * veces)
 
 
+# Hasta cuántas piezas contesta (para de todos modos al terminar su turno).
+MAX_PIEZAS = int(os.environ.get("JARVIS_MAX_PIEZAS", 160))
+
+
 def responder(modelo, tok, historia, saltos, temperatura):
     inicio = tok.codificar(historia + "Jarvis:")
     # Solo cabe lo último de la plática (su memoria es el contexto) y hay
     # que dejarle espacio para contestar.
     t = modelo.config["contexto"]
-    inicio = inicio[-max(t - 60, t // 2):]
-    ids = modelo.generar(inicio, cuantos=60, temperatura=temperatura,
+    largo = min(MAX_PIEZAS, t // 2)
+    inicio = inicio[-max(t - largo, t // 2):]
+    ids = modelo.generar(inicio, cuantos=largo, temperatura=temperatura,
                          parar_en=saltos, castigo=1.3, sin_repetir=3)
     return tok.decodificar(ids[len(inicio):]).strip()
 
