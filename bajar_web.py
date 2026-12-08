@@ -34,6 +34,11 @@ FUENTES = [
     ("epfml/FineWeb2-HQ", "spa_Latn"),
     ("HuggingFaceFW/fineweb-2", "spa_Latn"),
 ]
+# Inglés (para el Jarvis bilingüe de 1 B): el 10% de mejor calidad de FineWeb.
+FUENTES_EN = [
+    ("epfml/FineWeb-HQ", None),
+    ("HuggingFaceFW/fineweb-edu", "sample-10BT"),
+]
 MIN_LETRAS = 400          # páginas más cortas casi no traen nada útil
 MAX_DESCONOCIDAS = 0.002  # si más del 0.2% son letras raras, se tira
 
@@ -76,13 +81,19 @@ def limpiar(texto, conocidas):
 def abrir(fuente):
     from datasets import load_dataset   # solo para bajar el texto
     nombre, config = fuente
+    if config is None:
+        return load_dataset(nombre, split="train", streaming=True)
     return load_dataset(nombre, config, split="train", streaming=True)
 
 
-def leer_parte(carpeta, mb, solo_nueva=False):
+def leer_parte(carpeta, mb, solo_nueva=False, idioma="es"):
+    """idioma "es" (FineWeb2-HQ en español) o "en" (FineWeb-HQ en inglés).
+    Cada idioma lleva su propia cuenta y sus propios archivos."""
     libros = os.path.join(carpeta, "libros")
     os.makedirs(libros, exist_ok=True)
-    ruta_prog = os.path.join(carpeta, "web_progreso.json")
+    pre = "web_es" if idioma == "es" else "web_en"
+    ruta_prog = os.path.join(carpeta, "web_progreso.json" if idioma == "es"
+                             else "web_en_progreso.json")
     prog = {"vistos": 0, "parte": 0, "fuente": None}
     if os.path.exists(ruta_prog):
         prog = json.load(open(ruta_prog))
@@ -90,14 +101,15 @@ def leer_parte(carpeta, mb, solo_nueva=False):
     if solo_nueva:
         leidos = os.path.join(carpeta, "leidos")
         os.makedirs(leidos, exist_ok=True)
-        for vieja in glob.glob(os.path.join(libros, "web_es*.txt")):
+        for vieja in glob.glob(os.path.join(libros, f"{pre}*.txt")):
             destino = os.path.join(leidos, os.path.basename(vieja))
             if os.path.exists(destino):
                 os.remove(destino)
             shutil.move(vieja, destino)
 
     # Usar la misma fuente que la vez pasada (si no, el conteo no cuadra).
-    fuentes = [tuple(prog["fuente"])] if prog.get("fuente") else FUENTES
+    todas = FUENTES if idioma == "es" else FUENTES_EN
+    fuentes = [tuple(prog["fuente"])] if prog.get("fuente") else todas
     ds, fuente = None, None
     for f in fuentes:
         try:
@@ -116,7 +128,7 @@ def leer_parte(carpeta, mb, solo_nueva=False):
         print("⚠️  No hay tokenizador todavía: no filtro letras raras")
 
     parte = prog["parte"] + 1
-    ruta = os.path.join(libros, f"web_es_{parte:04d}.txt")
+    ruta = os.path.join(libros, f"{pre}_{parte:04d}.txt")
     temporal = ruta + ".tmp"
     vistos, guardados, tirados, total = prog["vistos"], 0, 0, 0
     print(f"📖 Parte {parte}: empieza en la página {vistos:,}")
@@ -156,5 +168,7 @@ if __name__ == "__main__":
                    help="cuántos MB bajar en esta parte")
     p.add_argument("--solo-nueva", action="store_true",
                    help="mover las partes web ya leídas a jarvis/leidos/")
+    p.add_argument("--idioma", default="es", choices=["es", "en"])
     a = p.parse_args()
-    leer_parte(os.environ.get("JARVIS_CARPETA", "jarvis"), a.mb, a.solo_nueva)
+    leer_parte(os.environ.get("JARVIS_CARPETA", "jarvis"), a.mb, a.solo_nueva,
+               a.idioma)

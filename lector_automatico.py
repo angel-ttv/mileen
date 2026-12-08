@@ -27,6 +27,8 @@ CARPETA = os.environ.get("JARVIS_CARPETA", "jarvis")
 LECTURAS = float(os.environ.get("JARVIS_LECTURAS", 1))
 MB_NUEVOS = float(os.environ.get("JARVIS_MB_NUEVOS", 2000))
 MB_WIKI = float(os.environ.get("JARVIS_MB_WIKI", 300))
+# Inglés (0 = nada). Para el Jarvis bilingüe: ~30% del texto nuevo.
+MB_INGLES = float(os.environ.get("JARVIS_MB_INGLES", 0))
 GB_MAX = float(os.environ.get("JARVIS_GB_MAX", 200))
 LOTE_TOTAL = (int(os.environ.get("JARVIS_LOTE", 32))
               * int(os.environ.get("JARVIS_ACUMULAR", 1)))
@@ -85,6 +87,13 @@ def main():
         print("🎉 Se acabó el texto web de la fuente: sigue releyendo")
     else:
         bajados += os.path.getsize(nueva) / 1e6
+    if MB_INGLES > 0:
+        try:
+            ingles = leer_parte(CARPETA, MB_INGLES, solo_nueva=True, idioma="en")
+            if ingles is not None:
+                bajados += os.path.getsize(ingles) / 1e6
+        except Exception as error:  # noqa: BLE001 - el español sigue igual
+            print(f"   (Inglés no se pudo esta vez: {str(error)[:150]})")
     try:
         import wikipedia
         wiki = wikipedia.leer_parte(CARPETA, MB_WIKI, solo_nueva=True)

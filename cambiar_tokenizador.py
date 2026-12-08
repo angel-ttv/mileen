@@ -201,8 +201,18 @@ def main():
         if os.path.exists(ruta):
             os.remove(ruta)
     # El optimizador viejo ya no le queda (otras formas): uno nuevo.
-    if os.path.exists(os.path.join(CARPETA, "optimizador_v0.npz")):
-        os.remove(os.path.join(CARPETA, "optimizador_v0.npz"))
+    for opt in ("optimizador_v0.npz", "optimizador_pt.pt"):
+        if os.path.exists(os.path.join(CARPETA, opt)):
+            os.rename(os.path.join(CARPETA, opt),
+                      os.path.join(CARPETA, opt + ".antes_de_tokenizador"))
+    # Optimizador nuevo = calentar despacio (igual que al crecer).
+    try:
+        pasos = int(json.load(open(os.path.join(CARPETA, "progreso.json")))
+                    ["pasos_hechos"])
+    except (OSError, ValueError, KeyError):
+        pasos = 0
+    with open(os.path.join(CARPETA, "crecio.json"), "w") as f:
+        json.dump({"paso": pasos}, f)
     temporal = ruta_mod.replace(".npz", ".tmp.npz")
     otro.guardar(temporal)
     nuevo.guardar(ruta_tok + ".tmp")

@@ -94,7 +94,9 @@ export JARVIS_CARPETA=$CEREBRO
 # ¿Pediste agrandar el tokenizador? (gs://CUBETA/jarvis/CAMBIAR_TOKENIZADOR)
 if [ -f "$CEREBRO/CAMBIAR_TOKENIZADOR" ]; then
   echo "=== 🔤 Agrandando el tokenizador: $(date) ===" >> "$LOG"
-  ( cd "$CASA/mileen" && "$PY" cambiar_tokenizador.py --tamano "${JARVIS_TAMANO_VOCAB:-16000}" ) >> "$LOG" 2>&1
+  # El aviso puede traer el tamaño: echo 32000 | gcloud storage cp - .../CAMBIAR_TOKENIZADOR
+  TAM_VOCAB=$(tr -dc '0-9' < "$CEREBRO/CAMBIAR_TOKENIZADOR")
+  ( cd "$CASA/mileen" && "$PY" cambiar_tokenizador.py --tamano "${TAM_VOCAB:-${JARVIS_TAMANO_VOCAB:-16000}}" ) >> "$LOG" 2>&1
   rm -f "$CEREBRO/CAMBIAR_TOKENIZADOR"
   gcloud storage rm "gs://$CUBETA/jarvis/CAMBIAR_TOKENIZADOR" >> "$LOG" 2>&1
   gcloud storage rsync -r "$CEREBRO" "gs://$CUBETA/jarvis" >> "$LOG" 2>&1
@@ -152,8 +154,10 @@ while true; do
   # Lector automático: si ya releyó mucho su texto, baja texto nuevo.
   # Mezcla: más Wikipedia (datos y cultura general) y menos web, con el mismo
   # total (~2.3 GB) para no llenar la memoria al convertir a tokens.
+  # Inglés: se prende con gs://CUBETA/jarvis/INGLES (los MB por vuelta).
+  MB_EN=$(gcloud storage cat "gs://$CUBETA/jarvis/INGLES" 2>/dev/null | tr -dc '0-9')
   JARVIS_MB_WIKI=${JARVIS_MB_WIKI:-1000} JARVIS_MB_NUEVOS=${JARVIS_MB_NUEVOS:-1300} \
-    "$PY" lector_automatico.py >> "$LOG" 2>&1 || true
+    JARVIS_MB_INGLES=${MB_EN:-0} "$PY" lector_automatico.py >> "$LOG" 2>&1 || true
   if [ "$MOTOR" = "pytorch" ]; then
     ENTRENADOR=jarvis_pt/entrenar.py
   else
