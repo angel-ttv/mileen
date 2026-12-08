@@ -67,6 +67,27 @@ if gcloud storage ls "gs://$CUBETA/PAUSA" > /dev/null 2>&1; then
   exit 0                                   # pausado: no hace nada ni anota
 fi
 
+# HASTA (opcional): fecha límite para entrenar, en hora de Cancún.
+# El archivo gs://CUBETA/HASTA tiene la fecha, ej. "2026-12-15": ese día
+# todavía entrena; desde el siguiente apaga la GPU y pone PAUSA (para que no
+# siga cobrando si nadie la revisa).
+#   Poner:  echo 2026-12-15 | gcloud storage cp - gs://CUBETA/HASTA
+HASTA=$(gcloud storage cat "gs://$CUBETA/HASTA" 2>/dev/null | tr -dc '0-9-')
+if [ -n "$HASTA" ] && [ "$(TZ=America/Cancun date +%F)" \> "$HASTA" ]; then
+  INFO=$(gcloud compute instances list --filter="name~^jarvis$" \
+    --format="value(zone.basename(),status)" 2>>"$LOG")
+  ZONA=$(echo "$INFO" | awk '{print $1}')
+  if [ "$(echo "$INFO" | awk '{print $2}')" = "RUNNING" ]; then
+    anota "📅 Ya pasó la fecha límite ($HASTA). Apago a Jarvis y lo dejo en pausa."
+    gcloud compute instances stop jarvis --zone="$ZONA" --discard-local-ssd=false >> "$LOG" 2>&1 \
+      || gcloud compute instances stop jarvis --zone="$ZONA" --discard-local-ssd=true >> "$LOG" 2>&1
+  fi
+  echo "fecha límite $HASTA" | gcloud storage cp - "gs://$CUBETA/PAUSA" > /dev/null 2>&1
+  gcloud storage mv "gs://$CUBETA/HASTA" "gs://$CUBETA/HASTA_cumplido" > /dev/null 2>&1
+  sube_log
+  exit 0
+fi
+
 # HORARIO (opcional): entrenar solo unas horas al día, en hora de Cancún.
 # El archivo gs://CUBETA/HORARIO tiene "hora_de_inicio horas", ej. "23 8"
 # = de 11 pm a 7 am. Fuera de ese horario el vigilante APAGA la GPU.
@@ -85,7 +106,9 @@ if [ -n "$HORARIO" ]; then
     if [ "$(echo "$INFO" | awk '{print $2}')" = "RUNNING" ]; then
       anota "⏰ Fuera de horario ($INICIO:00, $HORAS h). Apago a Jarvis."
       # El cerebro se sube solo cada 10 minutos: se pierden máx. ~10 min.
-      gcloud compute instances stop jarvis --zone="$ZONA" >> "$LOG" 2>&1
+      # La H100 trae disco local: hay que decir si se conserva o no.
+      gcloud compute instances stop jarvis --zone="$ZONA" --discard-local-ssd=false >> "$LOG" 2>&1 \
+        || gcloud compute instances stop jarvis --zone="$ZONA" >> "$LOG" 2>&1
       sube_log
     fi
     exit 0
