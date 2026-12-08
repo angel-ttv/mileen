@@ -183,7 +183,14 @@ while true; do
   # total (~2.3 GB) para no llenar la memoria al convertir a tokens.
   # Inglés: se prende con gs://CUBETA/jarvis/INGLES (los MB por vuelta).
   MB_EN=$(gcloud storage cat "gs://$CUBETA/jarvis/INGLES" 2>/dev/null | tr -dc '0-9')
-  JARVIS_MB_WIKI=${JARVIS_MB_WIKI:-1000} JARVIS_MB_NUEVOS=${JARVIS_MB_NUEVOS:-1300} \
+  # ¿Pediste texto nuevo YA? (gs://CUBETA/jarvis/LEER_YA): baja sin esperar
+  # a que termine de releer lo que tiene.
+  LECT=${JARVIS_LECTURAS:-1}
+  if gcloud storage rm "gs://$CUBETA/jarvis/LEER_YA" > /dev/null 2>&1; then
+    echo "=== 📚 Me pediste texto nuevo ya: $(date) ===" >> "$LOG"
+    LECT=0
+  fi
+  JARVIS_LECTURAS=$LECT JARVIS_MB_WIKI=${JARVIS_MB_WIKI:-1000} JARVIS_MB_NUEVOS=${JARVIS_MB_NUEVOS:-1300} \
     JARVIS_MB_INGLES=${MB_EN:-0} "$PY" lector_automatico.py >> "$LOG" 2>&1 || true
   if [ "$MOTOR" = "pytorch" ]; then
     ENTRENADOR=jarvis_pt/entrenar.py
