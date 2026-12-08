@@ -133,104 +133,192 @@ def guardar():
 
 PAGINA = """<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>Jarvis</title>
 <link rel="manifest" href="/manifest.json">
-<meta name="theme-color" content="#0b0f17">
+<meta name="theme-color" content="#070a10">
 <link rel="icon" href="/estatico/icono-192.png">
 <link rel="apple-touch-icon" href="/estatico/icono-192.png">
 <style>
-  body{margin:0;font-family:system-ui,sans-serif;background:#0b0f17;color:#e6edf3;
-       display:flex;flex-direction:column;align-items:center;min-height:100vh}
-  h1{font-weight:600;letter-spacing:.2em;margin:32px 0 8px}
-  #estado{color:#8b98a9;height:1.4em}
-  #mic{width:120px;height:120px;border-radius:50%;border:none;margin:28px;
-       background:radial-gradient(circle,#38bdf8,#0369a1);color:#fff;font-size:44px;
-       cursor:pointer;box-shadow:0 0 40px #38bdf855;transition:transform .15s}
-  #mic.oyendo{transform:scale(1.12);box-shadow:0 0 70px #38bdf8}
-  #chat{width:min(640px,92vw);display:flex;flex-direction:column;gap:10px;padding-bottom:40px}
-  .tu,.jarvis{padding:10px 14px;border-radius:14px;max-width:80%}
-  .tu{align-self:flex-end;background:#1f6feb}
-  .jarvis{align-self:flex-start;background:#161b22;border:1px solid #30363d}
-  form{display:flex;flex-wrap:wrap;gap:8px;width:min(640px,92vw);margin-bottom:12px}
-  input{flex:1 1 180px;min-width:0;padding:10px;border-radius:10px;border:1px solid #30363d;background:#0d1117;color:#e6edf3}
-  .botones{display:flex;gap:6px;margin-top:6px}
-  .botones button{border:1px solid #30363d;background:#0d1117;color:#e6edf3;
-       border-radius:8px;padding:4px 10px;cursor:pointer;font-size:14px}
-  .fuente{display:block;margin-top:6px;font-size:12px;color:#8b98a9}
-  .fuente a{color:#58a6ff}
-  #ayuda{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;width:min(640px,92vw);margin-bottom:12px}
-  #ayuda button,#ayuda a{padding:8px 12px;border-radius:10px;border:1px solid #30363d;background:#161b22;
-       color:#e6edf3;cursor:pointer;font-size:14px;text-decoration:none}
-  #lecciones{color:#8b98a9;font-size:13px;margin-bottom:8px}
-  button.b{padding:10px 14px;border-radius:10px;border:none;background:#238636;color:#fff;cursor:pointer}
+  :root{--fondo:#070a10;--panel:#0f141d;--borde:#1e2633;--texto:#e8eef6;--suave:#8592a6;
+        --cian:#38bdf8;--azul:#0ea5e9;--hondo:#0369a1}
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--texto);
+       background:radial-gradient(1200px 600px at 50% -200px,#0c2a40 0%,var(--fondo) 60%);
+       display:flex;flex-direction:column;height:100dvh;overflow:hidden}
+  button{font:inherit;color:inherit}
+  /* Arriba */
+  header{display:flex;align-items:center;gap:10px;padding:12px 16px;padding-top:max(12px,env(safe-area-inset-top));
+         border-bottom:1px solid var(--borde);background:#070a10cc;backdrop-filter:blur(10px)}
+  .orbe{width:34px;height:34px;border-radius:50%;flex:none;
+        background:radial-gradient(circle at 35% 30%,#bae6fd,var(--cian) 35%,var(--hondo) 75%);
+        box-shadow:0 0 18px #38bdf866}
+  .orbe.pensando{animation:latir 1.2s ease-in-out infinite}
+  @keyframes latir{50%{box-shadow:0 0 34px #38bdf8cc;transform:scale(1.06)}}
+  .nombre{font-weight:650;letter-spacing:.18em;font-size:15px}
+  .sub{font-size:12px;color:var(--suave)}
+  .acciones{margin-left:auto;display:flex;gap:6px}
+  .icono{width:38px;height:38px;border-radius:12px;border:1px solid var(--borde);background:var(--panel);
+         cursor:pointer;font-size:17px;display:grid;place-items:center;text-decoration:none}
+  .icono:active{transform:scale(.94)}
+  /* Plática */
+  main{flex:1;overflow-y:auto;padding:18px 14px 8px;scroll-behavior:smooth}
+  #chat{max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+  .fila{display:flex;gap:10px;align-items:flex-end;animation:entrar .25s ease-out}
+  @keyframes entrar{from{opacity:0;transform:translateY(6px)}}
+  .fila.tu{justify-content:flex-end}
+  .fila .orbe{width:26px;height:26px;box-shadow:0 0 10px #38bdf855}
+  .msg{padding:11px 15px;border-radius:18px;max-width:82%;line-height:1.45;font-size:15.5px;
+       white-space:pre-wrap;overflow-wrap:anywhere}
+  .tu .msg{background:linear-gradient(135deg,var(--azul),var(--hondo));border-bottom-right-radius:6px}
+  .jarvis .msg{background:var(--panel);border:1px solid var(--borde);border-bottom-left-radius:6px}
+  .fuente{display:inline-flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:var(--suave);
+          border:1px solid var(--borde);border-radius:999px;padding:3px 10px;white-space:nowrap}
+  .fuente a{color:#7dd3fc;text-decoration:none}
+  .botones{display:flex;gap:6px;margin-top:8px}
+  .botones button{border:1px solid var(--borde);background:#0a0e15;border-radius:999px;padding:4px 11px;
+                  cursor:pointer;font-size:13px;color:var(--suave)}
+  .puntos span{display:inline-block;width:7px;height:7px;margin:0 2px;border-radius:50%;background:var(--suave);
+               animation:brinco 1s infinite}
+  .puntos span:nth-child(2){animation-delay:.15s}.puntos span:nth-child(3){animation-delay:.3s}
+  @keyframes brinco{0%,60%,100%{opacity:.3;transform:none}30%{opacity:1;transform:translateY(-4px)}}
+  /* Bienvenida */
+  #hola{max-width:720px;margin:6vh auto 0;text-align:center;padding:0 8px}
+  #hola .orbe{width:86px;height:86px;margin:0 auto 18px;box-shadow:0 0 60px #38bdf866;animation:latir 3s ease-in-out infinite}
+  #hola h2{margin:0 0 6px;font-size:24px;font-weight:650}
+  #hola p{margin:0 0 20px;color:var(--suave);font-size:14px}
+  .ideas{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px}
+  .ideas button{text-align:left;padding:12px 14px;border-radius:14px;border:1px solid var(--borde);
+                background:var(--panel);cursor:pointer;font-size:14px}
+  .ideas button:hover{border-color:#2b5d7d}
+  .ideas small{display:block;color:var(--suave);font-size:12px;margin-top:2px}
+  /* Abajo */
+  footer{padding:8px 12px;padding-bottom:max(10px,env(safe-area-inset-bottom));
+         background:linear-gradient(transparent,var(--fondo) 30%)}
+  #estado{max-width:720px;margin:0 auto 6px;font-size:12px;color:var(--suave);min-height:16px;text-align:center}
+  form{max-width:720px;margin:0 auto;display:flex;align-items:flex-end;gap:6px;padding:6px;
+       border:1px solid var(--borde);border-radius:22px;background:var(--panel)}
+  form:focus-within{border-color:#2b5d7d;box-shadow:0 0 0 3px #38bdf81a}
+  textarea{flex:1;min-width:0;resize:none;border:none;outline:none;background:transparent;color:var(--texto);
+           font:inherit;font-size:16px;padding:9px 8px;max-height:140px;line-height:1.35}
+  .boton{width:40px;height:40px;border-radius:50%;border:none;cursor:pointer;flex:none;
+         display:grid;place-items:center;font-size:17px;background:transparent}
+  #buscar.activo{background:#0c4a6e;box-shadow:inset 0 0 0 1px var(--cian)}
+  #mic.oyendo{background:#7f1d1d;animation:latir 1s infinite}
+  #enviar{background:linear-gradient(135deg,var(--cian),var(--hondo));color:#fff}
+  #enviar:disabled{opacity:.35}
+  .aviso{max-width:720px;margin:6px auto 0;font-size:11px;color:#5b6678;text-align:center}
+  #toast{position:fixed;left:50%;top:70px;transform:translateX(-50%);background:#0f2a3c;border:1px solid #1e4a66;
+         padding:8px 14px;border-radius:12px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none}
+  #toast.ver{opacity:1}
 </style></head><body>
-<h1>JARVIS</h1><div id="estado">Aprieta el micrófono y háblale</div>
-<button id="mic" title="Hablar">🎙️</button>
-<form id="f"><input id="t" placeholder="…o escríbele aquí"><button class="b">Enviar</button>
-<button class="b" type="button" id="buscar" title="Investigar en internet" style="background:#1f6feb">🔍</button>
-<button class="b" type="button" id="nuevo" style="background:#30363d">Nueva plática</button></form>
-<div id="lecciones"></div>
-<div id="ayuda">
-  <button type="button" id="ensenar">📚 Enséñale algo</button>
-  <button type="button" id="instalar" style="display:none">📲 Instalar app</button>
-  <a id="donar" target="_blank" rel="noopener" style="display:none">💛 Apoyar a Jarvis</a>
-</div>
-<div id="chat"></div>
-<p style="color:#8b98a9;font-size:12px;max-width:92vw;text-align:center">Jarvis es una IA hecha desde cero y todavía está aprendiendo: puede decir cosas sin sentido. Aprende de lo que le dices, así que no compartas datos personales.</p>
+<header>
+  <div class="orbe" id="orbe"></div>
+  <div><div class="nombre">JARVIS</div><div class="sub" id="lecciones">IA hecha desde cero en México</div></div>
+  <div class="acciones">
+    <button class="icono" id="voz" title="Leer respuestas en voz alta">🔊</button>
+    <button class="icono" id="ensenar" title="Enséñale algo">📚</button>
+    <button class="icono" id="instalar" title="Instalar app" style="display:none">📲</button>
+    <a class="icono" id="donar" target="_blank" rel="noopener" title="Apoyar a Jarvis" style="display:none">💛</a>
+    <button class="icono" id="nuevo" title="Nueva plática">✨</button>
+  </div>
+</header>
+<main id="main">
+  <div id="hola">
+    <div class="orbe"></div>
+    <h2>Hola, soy Jarvis</h2>
+    <p>Pregúntame lo que quieras. Si no lo sé, lo investigo.</p>
+    <div class="ideas">
+      <button data-q="¿Cuál es la capital de Japón?">¿Cuál es la capital de Japón?<small>Datos rápidos</small></button>
+      <button data-q="¿Qué es la fotosíntesis?">¿Qué es la fotosíntesis?<small>Ciencia</small></button>
+      <button data-q="¿Quién fue Benito Juárez?">¿Quién fue Benito Juárez?<small>Historia</small></button>
+      <button data-q="Hola Jarvis, ¿cómo estás?">Hola Jarvis, ¿cómo estás?<small>Platicar</small></button>
+    </div>
+  </div>
+  <div id="chat"></div>
+</main>
+<footer>
+  <div id="estado"></div>
+  <form id="f">
+    <button type="button" class="boton" id="buscar" title="Investigar en internet">🔍</button>
+    <textarea id="t" rows="1" placeholder="Escríbele a Jarvis…" enterkeyhint="send"></textarea>
+    <button type="button" class="boton" id="mic" title="Hablar">🎙️</button>
+    <button class="boton" id="enviar" title="Enviar" disabled>➤</button>
+  </form>
+  <div class="aviso">Jarvis todavía está aprendiendo y puede equivocarse. Aprende de lo que le dices: no compartas datos personales.</div>
+</footer>
+<div id="toast"></div>
 <script>
 let quien=null;try{quien=localStorage.getItem('jarvis_quien');}catch(e){}
 if(!quien){quien=Math.random().toString(36).slice(2)+Date.now().toString(36);try{localStorage.setItem('jarvis_quien',quien);}catch(e){}}
-const chat=document.getElementById('chat'),estado=document.getElementById('estado'),mic=document.getElementById('mic');
-function burbuja(txt,quien,fuente,deLibreta){const d=document.createElement('div');d.className=quien;d.textContent=txt;
-  if(fuente){const f=document.createElement('span');f.className='fuente';f.append(deLibreta?'📒 Ya lo sabía: ':'🔎 Lo investigué: ');
-    const a=document.createElement('a');a.href=fuente;a.target='_blank';a.rel='noopener';
-    try{a.textContent=new URL(fuente).hostname;}catch(e){a.textContent='fuente';}f.append(a);d.append(f);}
-  if(quien==='jarvis'&&txt&&txt!=='…'){document.querySelectorAll('.botones').forEach(b=>b.remove());
+let hablar=true;try{hablar=localStorage.getItem('jarvis_voz')!=='0';}catch(e){}
+const $=id=>document.getElementById(id);
+const chat=$('chat'),main=$('main'),estado=$('estado'),mic=$('mic'),t=$('t'),orbe=$('orbe');
+let investigarSig=false,ocupado=false;
+function avisar(txt){const x=$('toast');x.textContent=txt;x.classList.add('ver');clearTimeout(avisar.r);avisar.r=setTimeout(()=>x.classList.remove('ver'),2600);}
+function abajo(){main.scrollTop=main.scrollHeight;}
+function pintarVoz(){$('voz').textContent=hablar?'🔊':'🔇';}
+pintarVoz();
+function post(ruta,datos){return fetch(ruta+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(datos)});}
+function fila(quienEs){$('hola').style.display='none';const f=document.createElement('div');f.className='fila '+quienEs;
+  if(quienEs==='jarvis'){const o=document.createElement('div');o.className='orbe';f.append(o);}
+  const m=document.createElement('div');m.className='msg';f.append(m);chat.append(f);return m;}
+function burbuja(txt,quienEs,fuente,deLibreta){const m=fila(quienEs);m.textContent=txt;
+  if(fuente){const s=document.createElement('div');const f=document.createElement('span');f.className='fuente';
+    f.append(deLibreta?'📒 Ya lo sabía ·':'🔎 Lo investigué ·');const a=document.createElement('a');a.href=fuente;a.target='_blank';a.rel='noopener';
+    try{a.textContent=new URL(fuente).hostname.replace('www.','');}catch(e){a.textContent='fuente';}f.append(a);s.append(f);m.append(s);}
+  if(quienEs==='jarvis'&&txt&&txt!=='…'){document.querySelectorAll('.botones').forEach(b=>b.remove());
     const b=document.createElement('div');b.className='botones';
     const bien=document.createElement('button');bien.textContent='👍 Bien';
     const asi=document.createElement('button');asi.textContent='✏️ Corregir';
-    bien.onclick=async()=>{b.remove();estado.textContent='⭐ ¡Premiado! Va a repetir más eso.';
-      await fetch('/premiar'+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({quien})});};
+    bien.onclick=async()=>{b.remove();avisar('⭐ ¡Premiado! Va a repetir más eso.');await post('/premiar',{quien});};
     asi.onclick=async()=>{const c=prompt('¿Qué debió contestar Jarvis?');if(!c||!c.trim())return;b.remove();
-      d.textContent=c.trim();estado.textContent='✏️ Corregido: va a aprender la respuesta buena.';
-      await fetch('/corregir'+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({quien,texto:c})});};
-    b.append(bien,asi);d.append(b);}
-  chat.prepend(d);}
-function decir(txt){try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(txt);u.lang='es-MX';
+      m.textContent=c.trim();avisar('✏️ Corregido: va a aprender la respuesta buena.');await post('/corregir',{quien,texto:c});};
+    b.append(bien,asi);m.append(b);}
+  abajo();return m;}
+function decir(txt){if(!hablar)return;try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(txt);u.lang='es-MX';
   const v=speechSynthesis.getVoices().find(v=>v.lang.startsWith('es'));if(v)u.voice=v;speechSynthesis.speak(u);}catch(e){}}
-async function enviar(txt,investigar){if(!txt.trim())return;burbuja(txt,'tu');
-  estado.textContent=investigar?'🔎 Jarvis está investigando…':'Jarvis está pensando…';
-  try{const r=await fetch('/hablar'+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({texto:txt,quien,investigar:!!investigar})});
-    const j=await r.json();burbuja(j.respuesta||'…','jarvis',j.fuente,j.libreta);decir(j.respuesta);estado.textContent='Listo';}
-  catch(e){estado.textContent='No pude hablar con Jarvis. Intenta otra vez en un momento.';}}
-document.getElementById('f').onsubmit=e=>{e.preventDefault();const t=document.getElementById('t');enviar(t.value);t.value='';};
-document.getElementById('buscar').onclick=()=>{const t=document.getElementById('t');
-  if(!t.value.trim()){estado.textContent='Escribe qué quieres que investigue y aprieta 🔍';return;}enviar(t.value,true);t.value='';};
-document.getElementById('nuevo').onclick=async()=>{await fetch('/nuevo'+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({quien})});chat.innerHTML='';estado.textContent='Nueva plática';};
+async function enviar(txt,investigar){txt=(txt||'').trim();if(!txt||ocupado)return;ocupado=true;
+  burbuja(txt,'tu');t.value='';crecer();
+  const espera=fila('jarvis');espera.innerHTML='<span class="puntos"><span></span><span></span><span></span></span>';abajo();
+  orbe.classList.add('pensando');estado.textContent=investigar?'🔎 Investigando…':'';
+  try{const r=await post('/hablar',{texto:txt,quien,investigar:!!investigar});const j=await r.json();
+    espera.parentNode.remove();burbuja(j.respuesta||'…','jarvis',j.fuente,j.libreta);decir(j.respuesta);estado.textContent='';}
+  catch(e){espera.parentNode.remove();estado.textContent='No pude hablar con Jarvis. Intenta otra vez en un momento.';}
+  orbe.classList.remove('pensando');ocupado=false;
+  investigarSig=false;$('buscar').classList.remove('activo');t.placeholder='Escríbele a Jarvis…';}
+function crecer(){t.style.height='auto';t.style.height=Math.min(t.scrollHeight,140)+'px';$('enviar').disabled=!t.value.trim();}
+t.addEventListener('input',crecer);
+t.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();enviar(t.value,investigarSig);}});
+$('f').onsubmit=e=>{e.preventDefault();enviar(t.value,investigarSig);};
+$('buscar').onclick=()=>{investigarSig=!investigarSig;$('buscar').classList.toggle('activo',investigarSig);
+  t.placeholder=investigarSig?'¿Qué quieres que investigue?':'Escríbele a Jarvis…';t.focus();};
+document.querySelectorAll('.ideas button').forEach(b=>b.onclick=()=>enviar(b.dataset.q));
+$('voz').onclick=()=>{hablar=!hablar;try{localStorage.setItem('jarvis_voz',hablar?'1':'0');}catch(e){}
+  if(!hablar)try{speechSynthesis.cancel();}catch(e){}pintarVoz();avisar(hablar?'🔊 Leo las respuestas en voz alta':'🔇 Ya no leo en voz alta');};
+$('nuevo').onclick=async()=>{await post('/nuevo',{quien});chat.innerHTML='';$('hola').style.display='';avisar('✨ Nueva plática');};
 async function cargarEstado(){try{const r=await fetch('/estado'+location.search);const j=await r.json();
-  document.getElementById('lecciones').textContent='🧠 La gente le ha enseñado '+j.lecciones.toLocaleString('es-MX')+(j.lecciones===1?' cosa':' cosas')+' a Jarvis';
-  if(j.donar){const d=document.getElementById('donar');d.href=j.donar;d.style.display='';}}catch(e){}}
+  $('lecciones').textContent='La gente le ha enseñado '+j.lecciones.toLocaleString('es-MX')+(j.lecciones===1?' cosa':' cosas');
+  if(j.donar){const d=$('donar');d.href=j.donar;d.style.display='';}}catch(e){}}
 cargarEstado();
-document.getElementById('ensenar').onclick=async()=>{
-  const p=prompt('📚 ¿Qué le preguntarían a Jarvis?\\n(ej. ¿Qué es un taller mecánico?)');if(!p||!p.trim())return;
+$('ensenar').onclick=async()=>{
+  const p=prompt('📚 ¿Qué le preguntarían a Jarvis? (ej. ¿Qué es un taller mecánico?)');if(!p||!p.trim())return;
   const r=prompt('¿Y qué debería contestar?');if(!r||!r.trim())return;
-  try{const x=await fetch('/ensenar'+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({quien,pregunta:p,respuesta:r})});
-    const j=await x.json();estado.textContent=j.ok?'📚 ¡Gracias! Lo revisan y Jarvis lo aprende.':'No se pudo guardar, intenta otra vez.';cargarEstado();}
-  catch(e){estado.textContent='No se pudo guardar, intenta otra vez.';}};
-let instalar=null;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();instalar=e;
-  document.getElementById('instalar').style.display='';});
-document.getElementById('instalar').onclick=async()=>{if(!instalar)return;instalar.prompt();await instalar.userChoice;instalar=null;
-  document.getElementById('instalar').style.display='none';};
+  try{const x=await post('/ensenar',{quien,pregunta:p,respuesta:r});const j=await x.json();
+    avisar(j.ok?'📚 ¡Gracias! Lo revisan y Jarvis lo aprende.':'No se pudo guardar, intenta otra vez.');cargarEstado();}
+  catch(e){avisar('No se pudo guardar, intenta otra vez.');}};
+let instalar=null;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();instalar=e;$('instalar').style.display='';});
+$('instalar').onclick=async()=>{if(!instalar)return;instalar.prompt();await instalar.userChoice;instalar=null;$('instalar').style.display='none';};
 if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(()=>{});}
 const Rec=window.SpeechRecognition||window.webkitSpeechRecognition;
-if(!Rec){estado.textContent='Este navegador no escucha voz: usa Chrome o Edge (o escríbele).';}
+if(!Rec){mic.style.display='none';}
 else{const rec=new Rec();rec.lang='es-MX';rec.interimResults=false;
   rec.onstart=()=>{mic.classList.add('oyendo');estado.textContent='Te escucho…';};
-  rec.onend=()=>mic.classList.remove('oyendo');
+  rec.onend=()=>{mic.classList.remove('oyendo');if(estado.textContent==='Te escucho…')estado.textContent='';};
   rec.onerror=e=>{estado.textContent='No te escuché ('+e.error+')';};
-  rec.onresult=e=>enviar(e.results[0][0].transcript);
-  mic.onclick=()=>{speechSynthesis.cancel();rec.start();};}
+  rec.onresult=e=>enviar(e.results[0][0].transcript,investigarSig);
+  mic.onclick=()=>{try{speechSynthesis.cancel();}catch(x){}rec.start();};}
 </script></body></html>"""
 
 
