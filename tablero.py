@@ -98,6 +98,10 @@ def _gcloud(*args):
         return ""
 
 
+# Meta de inglés para la barra (~1,200 millones de tokens).
+INGLES_META_MB = int(os.environ.get("JARVIS_INGLES_META_MB", 5000))
+
+
 def info_gpu():
     if time.time() - _gpu["cuando"] < 60:
         return _gpu["datos"]
@@ -133,6 +137,24 @@ def info_gpu():
     if m:
         ficha["articulos"] = numero(m[0])
         ficha["articulos_total"] = int(float(m[1]) * 1e6)
+    # Wikipedia: la cuenta del lector (el log de esta vuelta puede no traerla).
+    try:
+        wiki = json.loads(_gcloud("storage", "cat",
+                                  f"{CUBETA}/jarvis/wikipedia_progreso.json"))
+        ficha["articulos"] = max(wiki.get("vistos", 0), ficha.get("articulos") or 0)
+        ficha.setdefault("articulos_total", 1_900_000)
+    except ValueError:
+        pass
+    # Inglés: MB de texto en inglés que ya bajó (por leer + ya leído).
+    mb_en = 0
+    for linea in _gcloud("storage", "du", "-s",
+                         f"{CUBETA}/jarvis/libros/web_en*",
+                         f"{CUBETA}/jarvis/leidos/web_en*").splitlines():
+        partes = linea.split()
+        if partes and partes[0].isdigit():
+            mb_en += int(partes[0]) // 1_000_000
+    ficha["ingles_mb"] = mb_en
+    ficha["ingles_meta_mb"] = INGLES_META_MB
     ficha["pasos"] = pasos if pasos is not None else ficha.get("pasos")
     _gpu["datos"] = {
         "maquina": status or maquina,
@@ -383,7 +405,8 @@ function cerebro(f){const c=document.getElementById('cerebro');c.innerHTML='';c.
  const d=el('div',null,'datos');filas.forEach(([a,b])=>d.append(el('span',a),el('span',b)));c.append(d);
  c.append(el('div','\u00a0'));
  barra(c,'Pasos (ciclo 2)',f.pasos,f.meta_ciclo);
- barra(c,'Wikipedia leída (artículos)',f.articulos,f.articulos_total);
+ barra(c,'📚 Wikipedia en español (artículos)',f.articulos,f.articulos_total);
+ if(f.ingles_mb!=null)barra(c,'🇺🇸 Inglés bajado (MB)',f.ingles_mb,f.ingles_meta_mb);
  const h=f.historia_prueba||[];
  if(h.length>1){c.append(el('div','📉 Error de prueba (si baja, está aprendiendo):','meta'));
   const ys=h.map(x=>x[1]),mn=Math.min(...ys),mxv=Math.max(...ys),W=300,H=80,
