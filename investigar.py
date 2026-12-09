@@ -210,13 +210,32 @@ def _recortar(texto, maximo=MAX_RESPUESTA):
     return corto[:corte + 1] if corte > 80 else corto[:maximo].rstrip() + "…"
 
 
+def _se_parece(que, titulo):
+    """¿El título del artículo se parece a lo que pidió la persona?"""
+    a, b = llave(que), llave(re.sub(r"\s*\(.*?\)", "", titulo))
+    if not a or not b:
+        return False
+    return a in b or b in a or difflib.SequenceMatcher(None, a, b).ratio() >= 0.75
+
+
 def wikipedia(que):
     """Resumen del artículo de la Wikipedia en español que mejor coincide."""
-    q = urllib.parse.urlencode({"action": "query", "list": "search",
-                                "srsearch": que, "srlimit": 4,
-                                "format": "json"})
-    hallados = _json("https://es.wikipedia.org/w/api.php?" + q)
-    hallados = hallados.get("query", {}).get("search", [])
+    def buscar(texto):
+        q = urllib.parse.urlencode({"action": "query", "list": "search",
+                                    "srsearch": texto, "srlimit": 4,
+                                    "srinfo": "suggestion", "format": "json"})
+        return _json("https://es.wikipedia.org/w/api.php?" + q).get("query", {})
+
+    consulta = buscar(que)
+    hallados = consulta.get("search", [])
+    # ¿Error de dedo? "Iroman" -> la Wikipedia sugiere "ironman": se busca
+    # eso si ningún título se parece a lo que escribió.
+    sugerencia = consulta.get("searchinfo", {}).get("suggestion")
+    if sugerencia and not any(_se_parece(que, h["title"]) for h in hallados):
+        hallados = buscar(sugerencia).get("search", []) or hallados
+    # Primero los títulos que se parecen a lo que pidió ("Iron Man" antes que
+    # un triatleta que solo menciona Ironman en su artículo).
+    hallados.sort(key=lambda h: not _se_parece(que, h["title"]))
     # La primera puede ser de desambiguación ("Newton puede referirse a…"):
     # se prueba con las siguientes.
     for h in hallados:
@@ -312,6 +331,13 @@ class Libreta:
                              "fuente": hallado["fuente"],
                              "fecha": time.time()}
         self.guardar()
+
+    def olvidar(self, texto):
+        """Borra un apunte equivocado (le dijeron "no" a lo que encontró)."""
+        with self.candado:
+            quitado = self.temas.pop(llave(texto), None)
+        if quitado:
+            self.guardar()
 
     def guardar(self):
         with self.candado:

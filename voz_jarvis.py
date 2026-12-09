@@ -70,6 +70,8 @@ estado = {"cambios": 0, "sin_guardar": 0, "lecciones": 0}
 historias = OrderedDict()
 # "¿Te refieres a Python?": lo que Jarvis le preguntó a cada persona.
 aclaraciones = {}
+# Lo último que investigó para cada persona (para entender un "no" o un "sí").
+ultima_busqueda = {}
 por_aprender = queue.Queue(maxsize=50)
 
 tok = Tokenizador.cargar(os.path.join(CARPETA, "tokenizador.json"))
@@ -601,6 +603,18 @@ def _hablar(datos):
     mias = [l[4:].strip() for l in previa.splitlines() if l.startswith("Tú:")]
     ultima_mia = mias[-1] if mias else ""
     pendiente = aclaraciones.pop(quien, None)   # (sugerencia, lo que escribió)
+    buscado = ultima_busqueda.pop(quien, None)  # lo último que investigó
+    busco_tema = False
+    corto = len(texto.split()) <= 3
+    if INVESTIGAR and not pendiente and buscado and corto and es_no(texto):
+        # "No" después de una búsqueda: encontró otra cosa. La borra de la
+        # libreta (para no repetir el error) y que lo aclare.
+        libreta.olvidar(buscado)
+        return jsonify(respuesta=f"Perdón 😅, encontré otra cosa con «{buscado}». "
+                                 "¿Me lo escribes con más detalle? "
+                                 "(ej. «Iron Man de Marvel»)")
+    if INVESTIGAR and not pendiente and buscado and corto and es_si(texto):
+        return jsonify(respuesta="¡Va! 🙂 ¿Qué más quieres saber?")
     if INVESTIGAR and pendiente and (es_si(texto) or es_no(texto)):
         # Contestó a "¿Te refieres a …?": sí -> la sugerencia; no -> lo suyo.
         consulta = pendiente[0] if es_si(texto) else pendiente[1]
@@ -627,6 +641,16 @@ def _hablar(datos):
             aclaraciones[quien] = (sugerencia, texto)
         else:
             hallado = libreta.buscar(texto) or investigar(texto)
+            busco_tema = not es_pregunta(texto) and not datos.get("investigar")
+    if hallado:
+        if len(ultima_busqueda) > 5000:
+            ultima_busqueda.clear()
+        ultima_busqueda[quien] = hallado.get("tema") or consulta
+    if INVESTIGAR and busco_tema and not hallado:
+        # Un tema suelto ("Tonistark") que no está en internet: mejor decirlo
+        # que dejar que Jarvis invente.
+        return jsonify(respuesta=f"No encontré nada sobre «{texto.strip()}» 🤔 "
+                                 "¿Lo escribes de otra forma?")
     if not candado.acquire(timeout=ESPERA):
         return jsonify(respuesta="Estoy platicando con mucha gente. "
                                  "Intenta en un momento.")
