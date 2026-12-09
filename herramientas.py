@@ -243,12 +243,56 @@ def ubicacion_clima(texto, plano, ctx):
         "https://www.openstreetmap.org"
 
 
+# ------------------------------------------------------------ sobre Jarvis
+# Preguntas sobre el propio Jarvis: su cerebro de 335 M todavía no sabe
+# contestarlas y antes buscaba "api usas" en Wikipedia (salía Zadarma).
+# Respuestas fijas y honestas.
+_A_JARVIS = re.compile(r"\b(tu|tus|te|ti|eres|usas|tienes|sabes|puedes|sirves|funcionas|"
+                       r"estas|jarvis|contigo|haces|hiciste|hicieron|programaron|creo|creaste)\b")
+SOBRE_MI = [
+    (re.compile(r"\b(api|apis|motor|chat ?gpt|openai|gemini|claude|llama|deepseek|"
+                r"que modelo|que ia)\b"),
+     "No uso la API de ninguna otra IA: mi cerebro es propio, entrenado desde cero. "
+     "Para datos consulto la Wikipedia, y para el clima, Open-Meteo."),
+    (re.compile(r"\b(memoria|recuerdas|recordar|acuerdas|olvidas)\b"),
+     "Sí 🙂 Recuerdo lo que platicamos en esta conversación (se guarda en tu celular, "
+     "en ☰ la puedes volver a abrir). No recuerdo pláticas de otras personas."),
+    (re.compile(r"\b(capacidad|que (sabes|puedes) hacer|para que sirves|que haces|"
+                r"que puedes|en que me (ayudas|puedes ayudar))\b"),
+     "Puedo platicar (todavía estoy aprendiendo 😅), buscar datos en la Wikipedia, "
+     "decirte la hora y la fecha, hacer cuentas y darte el clima. Si quieres que "
+     "investigue algo, toca 🔍."),
+    (re.compile(r"\b(programacion|como funcionas|como te (hicieron|crearon|programaron)|"
+                r"quien te (hizo|creo|programo|entreno)|de que estas hecho|que eres|"
+                r"quien eres|tu codigo|como fuiste)\b"),
+     "Soy Jarvis, una IA hecha desde cero en México por Ángel. Mi cerebro es un "
+     "modelo de lenguaje propio (tipo GPT, pero chiquito), escrito en Python y "
+     "entrenado con la Wikipedia y textos de internet en español. En esta página "
+     "platicas con mi versión de 335 millones de parámetros; ya estoy entrenando "
+     "una de 1,280 millones."),
+    (re.compile(r"^\s*(y )?(como estas|como te va|que tal estas|como andas|como te sientes)"),
+     "¡Bien! Aprendiendo un poquito más cada día 🙂 ¿Y tú?"),
+]
+
+
+def sobre_jarvis(plano):
+    if not _A_JARVIS.search(plano):
+        return None
+    for patron, respuesta in SOBRE_MI:
+        if patron.search(plano):
+            return respuesta
+    return None
+
+
 # ------------------------------------------------------------------ la entrada
 def usar(texto, ctx=None):
     """Si el mensaje pide una herramienta, la usa. Si no, regresa None."""
     ctx = ctx or {}
     plano = _plano(texto)
-    plano = re.sub(r"[¿?¡!.]", " ", plano)
+    plano = re.sub(r"[¿?¡!.,]", " ", plano)
+    respuesta = sobre_jarvis(plano)
+    if respuesta:
+        return {"respuesta": respuesta, "herramienta": "jarvis", "fuente": None}
     respuesta = hora_fecha(plano, ctx)
     if respuesta:
         return {"respuesta": respuesta, "herramienta": "hora", "fuente": None}

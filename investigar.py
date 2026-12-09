@@ -146,9 +146,33 @@ def es_no(texto):
     return bool(p) and p[0] in {"no", "nel", "nop", "nope"}
 
 
+# "Quisiera saber cosas de Quintana Roo", "háblame de Python", "cuéntame
+# sobre los mayas", "¿qué sabes de Frida Kahlo?": piden un tema aunque tengan
+# palabras como "quiero" o "me" (que normalmente son plática).
+_QUIERO_SABER = re.compile(
+    r"^\s*¿?\s*(?:oye|jarvis|hola)?[\s,]*(?:(?:yo\s+)?(?:quisiera|quiero|me\s+gustar[ií]a|"
+    r"necesito|puedes|podr[ií]as)\s+(?:saber|conocer|aprender|que\s+me\s+(?:digas|cuentes|hables))|"
+    r"h[aá]blame|cu[eé]ntame|expl[ií]came|qu[eé]\s+sabes|dame\s+(?:informaci[oó]n|datos))"
+    r"\s+(?:algo\s+|m[aá]s\s+|cosas\s+|un\s+poco\s+|informaci[oó]n\s+|datos\s+)*"
+    r"(?:de|del|sobre|acerca\s+de)\s+(?P<tema>.+)$", re.IGNORECASE)
+
+
+def _quiere_saber(texto):
+    """'Quisiera saber cosas de Quintana Roo' -> 'Quintana Roo' (o None)."""
+    m = _QUIERO_SABER.match(texto or "")
+    if not m:
+        return None
+    tema_ = m.group("tema").strip(" ¿?¡!.,;:\"'")
+    if not tema_ or re.fullmatch(r"(?i)(ti|t[uú]|jarvis|vos|usted)(\s+mismo)?", tema_):
+        return None                        # "háblame de ti": es sobre Jarvis
+    return tema_
+
+
 def es_pregunta(texto):
     """¿Esto pide un dato que hay que investigar?"""
     texto = texto or ""
+    if _quiere_saber(texto):
+        return True
     return bool(_PREGUNTA.search(texto)) and not _SOBRE_JARVIS.search(texto)
 
 
@@ -183,6 +207,9 @@ _SU = re.compile(r"\bsus?\s+([a-záéíóúüñ]+(?:\s+[a-záéíóúüñ]+)?)\s
 
 def tema(texto):
     """'¿Qué es Python?' -> 'Python'."""
+    pedido = _quiere_saber(texto)
+    if pedido:
+        return re.sub(r"(?i)^(?:el|la|los|las)\s+", "", pedido)
     t = re.sub(r"(?<=\w)[.,;:](?=\w)", " ", (texto or "").strip())
     t2 = _RELLENO.sub("", t, count=1)
     t = t2 if t2.strip() else t
