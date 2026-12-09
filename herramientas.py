@@ -252,8 +252,7 @@ _A_JARVIS = re.compile(r"\b(tu|tus|te|ti|eres|usas|tienes|sabes|puedes|sirves|fu
 SOBRE_MI = [
     (re.compile(r"\b(api|apis|motor|chat ?gpt|openai|gemini|claude|llama|deepseek|"
                 r"que modelo|que ia)\b"),
-     "No uso la API de ninguna otra IA: mi cerebro es propio, entrenado desde cero. "
-     "Para datos consulto la Wikipedia, y para el clima, Open-Meteo."),
+     "No uso la API de ninguna otra IA: mi cerebro es propio, hecho desde cero 😎"),
     (re.compile(r"\b(memoria|recuerdas|recordar|acuerdas|olvidas)\b"),
      "Sí 🙂 Recuerdo lo que platicamos en esta conversación (se guarda en tu celular, "
      "en ☰ la puedes volver a abrir). No recuerdo pláticas de otras personas."),
@@ -265,11 +264,8 @@ SOBRE_MI = [
     (re.compile(r"\b(programacion|como funcionas|como te (hicieron|crearon|programaron)|"
                 r"quien te (hizo|creo|programo|entreno)|de que estas hecho|que eres|"
                 r"quien eres|tu codigo|como fuiste)\b"),
-     "Soy Jarvis, una IA hecha desde cero en México por Ángel. Mi cerebro es un "
-     "modelo de lenguaje propio (tipo GPT, pero chiquito), escrito en Python y "
-     "entrenado con la Wikipedia y textos de internet en español. En esta página "
-     "platicas con mi versión de 335 millones de parámetros; ya estoy entrenando "
-     "una de 1,280 millones."),
+     "Soy Jarvis, una IA hecha desde cero en México por Ángel. Los detalles de "
+     "cómo funciono son secreto 😎"),
     (re.compile(r"^\s*(y )?(como estas|como te va|que tal estas|como andas|como te sientes)"),
      "¡Bien! Aprendiendo un poquito más cada día 🙂 ¿Y tú?"),
 ]
