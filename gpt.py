@@ -164,6 +164,9 @@ class GPT:
         n_inicio = len(tokens)
         contexto = self.config["contexto"]
         cache = None
+        # Qué tan seguro estaba de cada pieza que eligió: al final queda en
+        # self.confianza (0 a 1; ~1 = muy seguro, cerca de 0 = adivinando).
+        seguridad = []
         # En fp16, _mm cambia su escala según el máximo de la entrada
         # completa. Las proyecciones previas pueden cambiar al añadir un token.
         # Si se pidió inspeccionar atención, conservamos la matriz completa.
@@ -199,9 +202,11 @@ class GPT:
             p = np.exp(calif - calif.max())
             p /= p.sum()
             siguiente = int(azar.choice(len(p), p=p))
+            seguridad.append(float(np.log(max(p[siguiente], 1e-12))))
             tokens.append(siguiente)
             if parar_en is not None and siguiente in parar_en:
                 break
+        self.confianza = float(np.exp(np.mean(seguridad))) if seguridad else None
         return tokens
 
     # ---------------------------------------------- guardar y cargar

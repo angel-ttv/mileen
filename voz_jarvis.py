@@ -72,6 +72,11 @@ historias = OrderedDict()
 aclaraciones = {}
 # Lo último que investigó para cada persona (para entender un "no" o un "sí").
 ultima_busqueda = {}
+_POR_QUE = re.compile(r"(?i)\bpor\s*qu[eé]\s+(me\s+)?(dices|dijiste|pones|pusiste|"
+                      r"escribes|escribiste|afirmas)\b")
+# Debajo de esta confianza (0 a 1), Jarvis dice que no sabe en vez de
+# inventar. 0 = apagado (solo se anota en el log para calibrarlo).
+CONFIANZA_MIN = float(os.environ.get("JARVIS_CONFIANZA", 0))
 por_aprender = queue.Queue(maxsize=50)
 
 tok = Tokenizador.cargar(os.path.join(CARPETA, "tokenizador.json"))
@@ -613,6 +618,13 @@ def _hablar(datos):
         return jsonify(respuesta=f"Perdón 😅, encontré otra cosa con «{buscado}». "
                                  "¿Me lo escribes con más detalle? "
                                  "(ej. «Iron Man de Marvel»)")
+    if buscado and _POR_QUE.search(texto):
+        # "¿Por qué me dices indígena?" después de una búsqueda: no es opinión
+        # de Jarvis, es el resumen de la fuente.
+        ultima_busqueda[quien] = buscado
+        return jsonify(respuesta="Eso no lo digo yo: es lo que dice el resumen de la "
+                                 "Wikipedia que encontré 🔎. Si crees que está mal, "
+                                 "toca ✏️ Corregir y lo aprendo.")
     if INVESTIGAR and not pendiente and buscado and corto and es_si(texto):
         return jsonify(respuesta="¡Va! 🙂 ¿Qué más quieres saber?")
     if INVESTIGAR and pendiente and (es_si(texto) or es_no(texto)):
@@ -666,6 +678,14 @@ def _hablar(datos):
             respuesta = hallado["respuesta"]
         else:
             respuesta = responder(modelo, tok, historia, SALTOS, 0.7)
+            confianza = getattr(modelo, "confianza", None)
+            if confianza is not None:
+                print(f"🎯 confianza {confianza:.2f} · {texto[:60]!r} -> {respuesta[:60]!r}",
+                      flush=True)
+                if confianza < CONFIANZA_MIN:
+                    # Estaba adivinando: mejor decirlo que soltar algo sin sentido.
+                    respuesta = ("Todavía no sé contestar eso bien 😅 ¿Me lo preguntas "
+                                 "de otra forma? O enséñame con 📚 en el menú.")
         historia += f"Jarvis: {respuesta}\n"
         historias[quien] = historia[-6000:]
         while len(historias) > MAX_PERSONAS:
